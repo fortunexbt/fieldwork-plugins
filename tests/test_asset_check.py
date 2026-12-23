@@ -1,5 +1,6 @@
 import base64
 import copy
+import hashlib
 import json
 import os
 import struct
@@ -111,7 +112,7 @@ class AssetCheckCharacterizationTests(unittest.TestCase):
 
             self.assertEqual(completed.returncode, 0, completed.stderr)
             receipt = json.loads(completed.stdout)
-            self.assertEqual(receipt["schema_version"], 1)
+            self.assertEqual(receipt["schema_version"], 2)
             self.assertEqual(receipt["tool"], "asset-check")
             self.assertEqual(receipt["status"], "ok")
             self.assertEqual(receipt["data"]["geometry"]["mesh_count"], 1)
@@ -135,6 +136,9 @@ class AssetCheckCharacterizationTests(unittest.TestCase):
             self.assertIn("Source: two-primitives.glb", html)
             self.assertNotIn("<pre", html.lower())
             self.assertNotIn(base64.b64encode(b"synthetic-image").decode("ascii"), html)
+            for item in receipt["artifacts"]:  # The printed envelope adds hashes a file cannot hold about itself.
+                self.assertEqual(item.pop("sha256"), hashlib.sha256(Path(item["path"]).read_bytes()).hexdigest())
+                self.assertEqual(item.pop("bytes"), Path(item["path"]).stat().st_size)
             self.assertEqual(json.loads(receipt_path.read_text(encoding="utf-8")), receipt)
             self.assertEqual({item["media_type"] for item in receipt["artifacts"]}, {"text/html", "application/json"})
             self.assertEqual(source.read_bytes(), source_bytes)
@@ -275,7 +279,7 @@ class AssetCheckCharacterizationTests(unittest.TestCase):
 
             completed = self.run_cli("inspect", "--input", source, "--max-bytes", "100000")
 
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(completed.returncode, 3, completed.stderr)
             result = json.loads(completed.stdout)
             self.assertEqual(result["status"], "needs_attention")
             resources = result["data"]["file_footprint"]["resources"]
@@ -312,7 +316,7 @@ class AssetCheckCharacterizationTests(unittest.TestCase):
 
             completed = self.run_cli("inspect", "--input", source, "--max-triangles", "100")
 
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(completed.returncode, 3, completed.stderr)
             result = json.loads(completed.stdout)
             self.assertEqual(result["status"], "needs_attention")
             primitive = result["data"]["geometry"]["primitives"][0]
@@ -344,7 +348,7 @@ class AssetCheckCharacterizationTests(unittest.TestCase):
     @staticmethod
     def run_cli(*arguments):
         return subprocess.run(
-            [sys.executable, str(CLI), *(str(argument) for argument in arguments)],
+            [sys.executable, str(CLI), "--json", *(str(argument) for argument in arguments)],
             capture_output=True,
             text=True,
             check=False,

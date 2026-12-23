@@ -35,7 +35,7 @@ class FitToUploadCharacterizationTests(unittest.TestCase):
             cap = source.stat().st_size - 1
 
             completed = subprocess.run(
-                [sys.executable, str(CLI), "encode", "--input", str(source), "--output", str(output), "--max-bytes", str(cap)],
+                [sys.executable, str(CLI), "--json", "encode", "--input", str(source), "--output", str(output), "--max-bytes", str(cap)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -43,7 +43,7 @@ class FitToUploadCharacterizationTests(unittest.TestCase):
 
             self.assertEqual(completed.returncode, 0, completed.stderr)
             result = json.loads(completed.stdout)
-            self.assertEqual(result["schema_version"], 1)
+            self.assertEqual(result["schema_version"], 2)
             self.assertEqual(result["tool"], "fit-to-upload")
             self.assertEqual(result["status"], "ok")
             self.assertLessEqual(output.stat().st_size, cap)
@@ -197,7 +197,7 @@ class FitToUploadCharacterizationTests(unittest.TestCase):
             environment = os.environ.copy()
             environment["PATH"] = str(fake_bin) + os.pathsep + environment.get("PATH", "")
             process = subprocess.Popen(
-                [sys.executable, str(CLI), "encode", "--input", str(source), "--output", str(output),
+                [sys.executable, str(CLI), "--json", "encode", "--input", str(source), "--output", str(output),
                  "--max-bytes", str(source.stat().st_size - 1)],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -222,7 +222,7 @@ class FitToUploadCharacterizationTests(unittest.TestCase):
                 if process.poll() is None:
                     process.kill()
                     process.communicate()
-            self.assertEqual(process.returncode, 1, stderr)
+            self.assertEqual(process.returncode, 130, stderr)
             result = json.loads(stdout)
             self.assertEqual(result["data"]["error_code"], "cancelled")
             self.assertFalse(output.exists())
@@ -231,7 +231,7 @@ class FitToUploadCharacterizationTests(unittest.TestCase):
 
     @staticmethod
     def _run_cli(*arguments):
-        return subprocess.run([sys.executable, str(CLI), *arguments], capture_output=True, text=True, check=False)
+        return subprocess.run([sys.executable, str(CLI), "--json", *arguments], capture_output=True, text=True, check=False)
 
     @staticmethod
     def _audio_packet_evidence(path):

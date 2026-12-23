@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import array
+import base64
 import errno
+import hashlib
 import html
 import json
 import math
@@ -12,12 +15,14 @@ import os
 import re
 import stat
 import struct
+import sys
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
 TOOL = "asset-check"
+TOOL_VERSION = "0.2.0"
 MAX_JSON_BYTES = 64 * 1024 * 1024
 COMPONENT_SIZES = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 COMPONENT_NAMES = {
@@ -38,24 +43,204 @@ DECODER_EXTENSIONS = {"KHR_draco_mesh_compression", "KHR_meshopt_compression"}
 INSPECTED_EXTENSIONS = {"EXT_mesh_gpu_instancing"}
 
 
+# --- contract: written by scripts/sync_contract.py, edit scripts/contract_block.py ---
+class Contract:
+    """One run of one Fieldwork tool: the same flags in, the same envelope out.
+
+    Every tool accepts --json, --explain, --schema and --version in any position,
+    returns one of the exit codes below, and records which bytes it read.
+    """
+
+    VERSION = 2
+    EXIT_CODES = {"ok": 0, "error": 1, "usage": 2, "needs_attention": 3, "cancelled": 130}
+    FLAGS = {"--json", "--explain"}
+
+    def __init__(self, tool, version, commands):
+        self.tool = tool
+        self.version = version
+        self.commands = commands
+        self.as_json = False
+        self.explaining = False
+        self.command = None
+        self.argv = []
+        self.inputs = []
+        self.reasons = []
+
+    def begin(self, argv=None):
+        """Take the contract's own flags out of argv and return the rest."""
+        self.argv = list(sys.argv[1:] if argv is None else argv)
+        self.as_json = self.explaining = False
+        self.inputs, self.reasons = [], []
+        rest = [value for value in self.argv if value not in self.FLAGS]
+        self.as_json = "--json" in self.argv
+        self.explaining = "--explain" in self.argv
+        self.command = next((value for value in rest if value in self.commands), None)
+        if "--schema" in rest:
+            print(json.dumps(self.schema(), indent=2))
+            raise SystemExit(0)
+        if "--version" in rest:
+            print(f"{self.tool} {self.version}")
+            raise SystemExit(0)
+        return rest
+
+    def parser(self, **options):
+        contract = self
+
+        class Parser(argparse.ArgumentParser):
+            def error(self, message):
+                self.print_usage(sys.stderr)
+                raise SystemExit(contract.finish(
+                    "error", "The command arguments are incomplete or invalid.",
+                    {"error_code": "invalid_arguments", "reason": message}))
+
+        options.setdefault("prog", self.tool)
+        options.setdefault("epilog", (
+            "Every command also takes --json (one machine-readable envelope), --explain (why each "
+            "number is what it is), --schema and --version. Exit codes: 0 ok, 1 the operation failed, "
+            "2 bad arguments, 3 finished and something needs a decision."))
+        return Parser(**options)
+
+    def read(self, path, content=None):
+        """Record the exact bytes behind an answer."""
+        path = Path(path)
+        digest = hashlib.sha256()
+        if content is None:
+            size = 0
+            with path.open("rb") as stream:
+                while chunk := stream.read(1 << 20):
+                    digest.update(chunk)
+                    size += len(chunk)
+        else:
+            digest.update(content)
+            size = len(content)
+        record = {"name": path.name, "bytes": size, "sha256": digest.hexdigest()}
+        if record not in self.inputs:
+            self.inputs.append(record)
+        return record
+
+    def because(self, claim, at, why):
+        """Tie one plain sentence to the field that backs it (a dotted path into data)."""
+        self.reasons.append({"claim": claim, "at": at, "why": why})
+
+    def envelope(self, status, summary, data=None, artifacts=None, warnings=None):
+        data = data or {}
+        code = self.EXIT_CODES[status]
+        if status == "error":
+            data.setdefault("error_code", "operation_failed")
+            code = {"invalid_arguments": 2, "invalid_input": 2, "cancelled": 130}.get(data["error_code"], 1)
+        try:
+            tool_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        except OSError:
+            tool_hash = None
+        return {
+            "schema_version": self.VERSION,
+            "tool": self.tool,
+            "command": self.command,
+            "status": status,
+            "exit_code": code,
+            "summary": summary,
+            "data": data,
+            "explain": list(self.reasons) if self.explaining else None,
+            "artifacts": artifacts or [],
+            "warnings": [item if isinstance(item, dict) else {"code": "notice", "message": item} for item in warnings or []],
+            "provenance": {
+                "tool_version": self.version,
+                "tool_sha256": tool_hash,
+                "python": sys.version.split()[0],
+                "arguments": list(self.argv),
+                "inputs": list(self.inputs),
+            },
+        }
+
+    def emit(self, envelope):
+        """Print an envelope and return its exit code."""
+        for artifact in envelope["artifacts"]:
+            path = Path(artifact["path"])
+            if "sha256" not in artifact and path.is_file():
+                content = path.read_bytes()
+                artifact.update(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+        print(json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+              if self.as_json else self.text(envelope))
+        return envelope["exit_code"]
+
+    def finish(self, status, summary, data=None, artifacts=None, warnings=None):
+        return self.emit(self.envelope(status, summary, data, artifacts, warnings))
+
+    @staticmethod
+    def text(envelope):
+        lines = [f"{envelope['status'].replace('_', ' ')}: {envelope['summary']}"]
+        if envelope["status"] == "error":
+            lines.append(f"  code: {envelope['data'].get('error_code')}")
+            lines.extend(f"  {key}: {envelope['data'][key]}" for key in ("reason", "recommendation") if envelope["data"].get(key))
+        for reason in envelope["explain"] or []:
+            lines.append(f"  {reason['claim']}")
+            lines.append(f"      {reason['why']} [data.{reason['at']}]")
+        lines.extend(f"  warning, {item.get('code')}: {item.get('message')}" for item in envelope["warnings"])
+        lines.extend(f"  wrote {item['path']}" for item in envelope["artifacts"])
+        source = envelope["provenance"]
+        lines.extend(f"  read {item['name']}, {item['bytes']:,} bytes, sha256 {item['sha256'][:12]}" for item in source["inputs"])
+        lines.append(f"  {envelope['tool']} {source['tool_version']}, exit {envelope['exit_code']}; add --json for every field")
+        return "\n".join(lines)
+
+    def schema(self):
+        text, integer = {"type": "string"}, {"type": "integer", "minimum": 0}
+        sha = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        done = {"properties": {"status": {"enum": ["ok", "needs_attention"]}}}
+
+        def record(required, **properties):
+            return {"type": "object", "required": required, "properties": properties, "additionalProperties": False}
+
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": f"{self.tool} result envelope",
+            **record(
+                ["schema_version", "tool", "command", "status", "exit_code", "summary", "data",
+                 "explain", "artifacts", "warnings", "provenance"],
+                schema_version={"const": self.VERSION},
+                tool={"const": self.tool},
+                command={"enum": [*self.commands, None]},
+                status={"enum": ["ok", "needs_attention", "error"]},
+                exit_code={"enum": sorted(self.EXIT_CODES.values())},
+                summary={"type": "string", "minLength": 1},
+                data={"type": "object"},
+                explain={"oneOf": [{"type": "null"}, {"type": "array", "items": record(
+                    ["claim", "at", "why"], claim=text, at=text, why=text)}]},
+                artifacts={"type": "array", "items": record(
+                    ["path", "label", "media_type"], path=text, label=text, media_type=text, bytes=integer, sha256=sha)},
+                warnings={"type": "array", "items": {
+                    "type": "object", "required": ["code", "message"], "properties": {"code": text, "message": text}}},
+                provenance=record(
+                    ["tool_version", "tool_sha256", "python", "arguments", "inputs"],
+                    tool_version=text, tool_sha256={"oneOf": [sha, {"type": "null"}]}, python=text,
+                    arguments={"type": "array", "items": text},
+                    inputs={"type": "array", "items": record(["name", "bytes", "sha256"], name=text, bytes=integer, sha256=sha)}),
+            ),
+            "allOf": [
+                {"if": {"properties": {"status": {"const": "ok"}}}, "then": {"properties": {"exit_code": {"const": 0}}}},
+                {"if": {"properties": {"status": {"const": "needs_attention"}}}, "then": {"properties": {"exit_code": {"const": 3}}}},
+                {"if": {"properties": {"status": {"const": "error"}}}, "then": {"properties": {
+                    "exit_code": {"enum": [1, 2, 130]}, "data": {"required": ["error_code"]}}}},
+                *({"if": {"allOf": [{"properties": {"command": {"const": name}}}, done]},
+                   "then": {"properties": {"data": {"required": list(fields)}}}}
+                  for name, fields in self.commands.items()),
+            ],
+        }
+# --- end contract ---
+
+contract = Contract(TOOL, TOOL_VERSION, {
+    "inspect": ("source", "geometry", "surface", "textures", "scene", "file_footprint", "budgets", "validation"),
+})
+MAX_SURFACE_TRIANGLES = 400_000
+MAX_SURFACE_BYTES = 256 * 1024 * 1024
+COMPONENT_FORMATS = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
+# Object sizes, in screen pixels, at which small triangles are counted.
+SCREEN_SIZES = (1080, 540, 270, 135, 68)
+
+
 class AssetCheckError(Exception):
     def __init__(self, message: str, code: str = "invalid_asset") -> None:
         super().__init__(message)
         self.code = code
-
-
-def envelope(status: str, summary: str, data: dict[str, Any] | None = None,
-             artifacts: list[dict[str, str]] | None = None,
-             warnings: list[str] | None = None) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "tool": TOOL,
-        "status": status,
-        "summary": summary,
-        "data": data or {},
-        "artifacts": artifacts or [],
-        "warnings": warnings or [],
-    }
 
 
 def is_int(value: Any) -> bool:
@@ -188,6 +373,7 @@ def load_document(path_arg: str) -> tuple[Path, str, int, dict[str, Any], int | 
         binary_offset = None
         binary_length = None
         file_format = "gltf"
+    contract.read(resolved)
     asset = object_value(document.get("asset"), "asset")
     if asset.get("version") != "2.0":
         raise AssetCheckError("Only glTF asset.version 2.0 is supported.", "unsupported_version")
@@ -313,6 +499,8 @@ def inspect_uri(uri_value: Any, base_dir: Path, label: str, declared_bytes: int 
     resource["resolved_key"] = str(resolved)
     if declared_bytes is not None and info.st_size < declared_bytes:
         resource.update(status="truncated", diagnostic="file is shorter than declared byteLength")
+    if str(resolved) not in external_sizes:
+        contract.read(resolved)
     external_sizes[str(resolved)] = info.st_size
     return resource
 
@@ -1052,6 +1240,258 @@ def extension_report(document: dict[str, Any], warnings: list[str]) -> tuple[lis
     return used, required, states
 
 
+def resource_bytes(uri: str | None, path: Path, binary_offset: int | None, binary_length: int | None) -> bytes:
+    if uri is None:
+        with path.open("rb") as source:
+            source.seek(binary_offset or 0)
+            return source.read(binary_length or 0)
+    if uri[:5].lower() == "data:":
+        head, _, payload = uri.partition(",")
+        return base64.b64decode(payload) if head.lower().endswith(";base64") else urllib.parse.unquote_to_bytes(payload)
+    return (path.parent / urllib.parse.unquote(uri)).read_bytes()
+
+
+def decode_accessor(raw: dict[str, Any], document: dict[str, Any], buffers: dict[int, bytes]) -> list[tuple[float, ...]]:
+    """Read an accessor into tuples, applying normalization and sparse replacement."""
+    columns, rows = TYPE_SHAPES[raw["type"]]
+    width, count, code = columns * rows, raw["count"], COMPONENT_FORMATS[raw["componentType"]]
+    size = COMPONENT_SIZES[raw["componentType"]]
+
+    def unpack(view_index: int, offset: int, amount: int, width: int, code: str, size: int, strided: bool) -> list[tuple[float, ...]]:
+        view = document["bufferViews"][view_index]
+        stride = (view.get("byteStride") if strided else None) or width * size
+        start = view.get("byteOffset", 0) + offset
+        data = buffers[view["buffer"]]
+        if stride == width * size:
+            return list(struct.iter_unpack(f"<{width}{code}", data[start:start + amount * stride]))
+        reader = struct.Struct(f"<{width}{code}")
+        return [reader.unpack_from(data, start + index * stride) for index in range(amount)]
+
+    if "bufferView" in raw:
+        values = unpack(raw["bufferView"], raw.get("byteOffset", 0), count, width, code, size, True)
+    else:
+        values = [(0.0,) * width] * count
+    if "sparse" in raw:
+        sparse = raw["sparse"]
+        index_type = sparse["indices"]["componentType"]
+        places = unpack(sparse["indices"]["bufferView"], sparse["indices"].get("byteOffset", 0), sparse["count"], 1, COMPONENT_FORMATS[index_type], COMPONENT_SIZES[index_type], False)
+        for (place,), value in zip(places, unpack(sparse["values"]["bufferView"], sparse["values"].get("byteOffset", 0), sparse["count"], width, code, size, False)):
+            values[place] = value
+    if raw.get("normalized") and code != "f":
+        top = {"b": 127, "B": 255, "h": 32767, "H": 65535, "I": 4294967295}[code]
+        values = [tuple(max(-1.0, item / top) for item in value) for value in values]
+    return values
+
+
+def node_matrix(node: dict[str, Any]) -> list[float]:
+    """Column-major local transform of one node."""
+    if "matrix" in node:
+        return [float(value) for value in node["matrix"]]
+    x, y, z, w = node.get("rotation", (0, 0, 0, 1))
+    sx, sy, sz = node.get("scale", (1, 1, 1))
+    tx, ty, tz = node.get("translation", (0, 0, 0))
+    return [
+        (1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
+        2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
+        2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0,
+        tx, ty, tz, 1]
+
+
+def matrix_product(a: list[float], b: list[float]) -> list[float]:
+    return [sum(a[row + 4 * k] * b[k + 4 * column] for k in range(4)) for column in range(4) for row in range(4)]
+
+
+def triangle_corners(mode: int, count: int) -> list[tuple[int, int, int]]:
+    if mode == 4:
+        return [(i, i + 1, i + 2) for i in range(0, count - 2, 3)]
+    if mode == 5:
+        return [(i, i + 1, i + 2) if i % 2 == 0 else (i + 1, i, i + 2) for i in range(count - 2)]
+    return [(0, i + 1, i + 2) for i in range(count - 2)]
+
+
+def vertex_shader_runs(indices: list[int], cache_size: int = 32) -> int:
+    """Count vertex shader runs through a first-in, first-out cache, the usual model of a GPU's reuse."""
+    entered: dict[int, int] = {}
+    misses = 0
+    for index in indices:
+        if index not in entered or misses - entered[index] >= cache_size:
+            entered[index] = misses
+            misses += 1
+    return misses
+
+
+def percentile(ordered: list[float], share: float) -> float:
+    return ordered[min(len(ordered) - 1, int(len(ordered) * share))]
+
+
+def build_surface(document: dict[str, Any], path: Path, scenes: dict[str, Any], mesh_rows: list[list[dict[str, Any]]],
+                  binary_offset: int | None, binary_length: int | None) -> tuple[dict[str, Any], array.array]:
+    """Decode the default scene's triangles and measure what they cost a renderer."""
+    corners_out = array.array("f")
+
+    def unavailable(reason: str) -> tuple[dict[str, Any], array.array]:
+        return {"status": "not_measured", "reason": reason}, corners_out
+
+    active = scenes["active_scene_index"]
+    if active is None:
+        return unavailable("the file has no default scene")
+    drawn = scenes["scenes"][active]
+    if any(row["geometry_status"] != "validated" for node in drawn["mesh_nodes"] for row in mesh_rows[node["mesh_index"]]):
+        return unavailable("some geometry is compressed or its buffer is missing")
+    if any(node["gpu_instancing"] for node in drawn["mesh_nodes"]):
+        return unavailable("GPU instance transforms are counted but not placed")
+    if (drawn["triangle_candidates"] or 0) > MAX_SURFACE_TRIANGLES:
+        return unavailable(f"more than {MAX_SURFACE_TRIANGLES:,} triangles")
+    if not drawn["triangle_candidates"]:
+        return unavailable("the default scene draws no triangles")
+    if sum(item["byteLength"] for item in document.get("buffers", [])) > MAX_SURFACE_BYTES:
+        return unavailable("buffers exceed 256 MiB")
+
+    buffers = {index: resource_bytes(item.get("uri"), path, binary_offset, binary_length) for index, item in enumerate(document.get("buffers", []))}
+    nodes = document["nodes"]
+    world: dict[int, list[float]] = {}
+
+    def place(index: int, parent: list[float]) -> None:
+        world[index] = matrix_product(parent, node_matrix(nodes[index]))
+        for child in nodes[index].get("children", []):
+            place(child, world[index])
+
+    identity = [1.0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    for root in document["scenes"][active].get("nodes", []):
+        place(root, identity)
+
+    accessors = document["accessors"]
+    areas: list[float] = []
+    uv_area = 0.0
+    degenerate = submitted = distinct = shader_runs = 0
+    skinned = False
+    for mesh_node in drawn["mesh_nodes"]:
+        node = nodes[mesh_node["node_index"]]
+        # glTF ignores the node transform of a skinned mesh; its bind-pose positions are used as stored.
+        skinned = skinned or "skin" in node
+        m = identity if "skin" in node else world[mesh_node["node_index"]]
+        for primitive in document["meshes"][mesh_node["mesh_index"]]["primitives"]:
+            mode = primitive.get("mode", 4)
+            if mode < 4:
+                continue
+            attributes = {name: decode_accessor(accessors[ref], document, buffers) for name, ref in primitive["attributes"].items()}
+            stored = attributes["POSITION"]
+            placed = [(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14])
+                      for x, y, z in stored]
+            uvs = attributes.get("TEXCOORD_0")
+            if "indices" in primitive:
+                order = [value[0] for value in decode_accessor(accessors[primitive["indices"]], document, buffers)]
+                if max(order, default=0) >= len(stored):
+                    raise AssetCheckError("An index points past the last vertex.")
+            else:
+                order = list(range(len(stored)))
+            submitted += len(stored)
+            distinct += len(set(zip(*attributes.values())))
+            shader_runs += vertex_shader_runs(order)
+            for a, b, c in triangle_corners(mode, len(order)):
+                a, b, c = order[a], order[b], order[c]
+                (ax, ay, az), (bx, by, bz), (cx, cy, cz) = placed[a], placed[b], placed[c]
+                ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+                area = 0.5 * math.sqrt((uy * vz - uz * vy) ** 2 + (uz * vx - ux * vz) ** 2 + (ux * vy - uy * vx) ** 2)
+                degenerate += area == 0
+                areas.append(area)
+                au = bu = cu = (0.0, 0.0)
+                if uvs:
+                    au, bu, cu = uvs[a][:2], uvs[b][:2], uvs[c][:2]
+                    uv_area += abs((bu[0] - au[0]) * (cu[1] - au[1]) - (cu[0] - au[0]) * (bu[1] - au[1])) / 2
+                corners_out.extend((ax, ay, az, bx, by, bz, cx, cy, cz, *au, *bu, *cu, area))
+
+    axes = [corners_out[offset::16] for offset in range(9)]
+    low = [min(min(axes[axis]), min(axes[axis + 3]), min(axes[axis + 6])) for axis in range(3)]
+    high = [max(max(axes[axis]), max(axes[axis + 3]), max(axes[axis + 6])) for axis in range(3)]
+    diagonal = math.dist(low, high)
+    ordered = sorted(areas)
+    sizes = []
+    for pixels in SCREEN_SIZES:
+        # A flat patch turned at random shows half its area on average.
+        scale = 0.5 * (pixels / diagonal) ** 2 if diagonal else 0
+        small = sum(area * scale < 4 for area in ordered)
+        sizes.append({"pixels_across": pixels, "triangles_under_4px": small, "share": round(small / len(ordered), 4),
+                      "median_triangle_px": round(percentile(ordered, 0.5) * scale, 2)})
+    return {
+        "status": "measured", "triangles": len(areas), "degenerate_triangles": degenerate,
+        "vertices_stored": submitted, "vertices_distinct": distinct, "vertex_shader_runs": shader_runs,
+        "shader_runs_per_triangle": round(shader_runs / len(areas), 3), "skinned_bind_pose": skinned,
+        "area": {"total": round(sum(areas), 6), "median": round(percentile(ordered, 0.5), 6),
+                 "p10": round(percentile(ordered, 0.1), 6), "p90": round(percentile(ordered, 0.9), 6)},
+        "uv_area": round(uv_area, 6), "bounds": {"min": [round(value, 6) for value in low], "max": [round(value, 6) for value in high], "diagonal": round(diagonal, 6)},
+        "screen_sizes": sizes,
+        "screen_basis": "Average pixels per triangle when the bounding diagonal spans that many pixels, assuming triangles face every direction equally. GPUs shade in 2x2 blocks, so below 4 pixels a triangle wastes work.",
+    }, corners_out
+
+
+def image_size(data: bytes) -> tuple[int, int] | None:
+    """Read width and height from PNG, JPEG, WebP or KTX2 headers."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        return struct.unpack(">II", data[16:24])
+    if data[:12] == b"\xabKTX 20\xbb\r\n\x1a\n" and len(data) >= 28:
+        return struct.unpack("<II", data[20:28])
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 30:
+        if data[12:16] == b"VP8X":
+            return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+        if data[12:16] == b"VP8L":
+            bits = int.from_bytes(data[21:25], "little")
+            return (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1
+        return struct.unpack("<H", data[26:28])[0] & 0x3FFF, struct.unpack("<H", data[28:30])[0] & 0x3FFF
+    if data[:2] == b"\xff\xd8":
+        position = 2
+        while position + 9 < len(data) and data[position] == 0xFF:
+            marker, length = data[position + 1], int.from_bytes(data[position + 2:position + 4], "big")
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                return int.from_bytes(data[position + 7:position + 9], "big"), int.from_bytes(data[position + 5:position + 7], "big")
+            position += 2 + length
+    return None
+
+
+def build_textures(document: dict[str, Any], path: Path, footprint: dict[str, Any],
+                   binary_offset: int | None, binary_length: int | None) -> list[dict[str, Any]]:
+    results = []
+    states = [row for row in footprint["resources"] if row["kind"] == "image"]
+    for index, (image, state) in enumerate(zip(document.get("images", []), states)):
+        entry: dict[str, Any] = {"index": index, "file_bytes": state["available_bytes"], "width": None, "height": None, "gpu_bytes": None}
+        if state["status"] == "available":
+            if "bufferView" in image:
+                view = document["bufferViews"][image["bufferView"]]
+                data = resource_bytes(document["buffers"][view["buffer"]].get("uri"), path, binary_offset, binary_length)
+                data = data[view.get("byteOffset", 0):view.get("byteOffset", 0) + view["byteLength"]]
+            else:
+                data = resource_bytes(image["uri"], path, None, None)
+            size = image_size(data)
+            if size:
+                entry.update(width=size[0], height=size[1], gpu_bytes=size[0] * size[1] * 16 // 3)
+        results.append(entry)
+    return results
+
+
+def explain_asset(data: dict[str, Any], warnings: list[Any]) -> None:
+    surface, textures = data["surface"], data["textures"]
+    if surface["status"] == "measured":
+        contract.because(f"{surface['triangles']:,} triangles need {surface['vertex_shader_runs']:,} vertex shader runs.", "surface.shader_runs_per_triangle",
+                         "Simulated with a 32-entry first-in, first-out vertex cache. A well ordered, indexed mesh gets close to 0.7 per triangle; 3.0 means nothing is reused.")
+        if surface["vertices_distinct"] < surface["vertices_stored"]:
+            contract.because(f"{surface['vertices_stored'] - surface['vertices_distinct']:,} of {surface['vertices_stored']:,} stored vertices are exact copies.", "surface.vertices_distinct",
+                             "Two vertices match only when every attribute matches bit for bit. Welding them and adding an index buffer changes nothing on screen.")
+            warnings.append({"code": "duplicate_vertices", "message": f"{surface['vertices_stored'] - surface['vertices_distinct']:,} vertices are exact copies; weld and index the mesh."})
+        crowded = next((position for position, item in enumerate(surface["screen_sizes"]) if item["share"] >= 0.5), None)
+        if crowded is not None:
+            item = surface["screen_sizes"][crowded]
+            contract.because(f"At {item['pixels_across']} pixels across, {item['share']:.0%} of the triangles cover under 4 pixels.", f"surface.screen_sizes[{crowded}].share", surface["screen_basis"])
+        if surface["degenerate_triangles"]:
+            warnings.append({"code": "degenerate_triangles", "message": f"{surface['degenerate_triangles']:,} triangles have no area and draw nothing."})
+    total = sum(item["gpu_bytes"] or 0 for item in textures)
+    if total:
+        contract.because(f"Textures take {total / 1e6:.1f} MB of GPU memory from {sum(item['file_bytes'] or 0 for item in textures) / 1e3:.0f} kB of files.", "textures[0].gpu_bytes",
+                         "Width times height times 4 bytes, plus a third for mipmaps. PNG and JPEG compression ends at upload; only KTX2 textures stay compressed.")
+    for name, item in data["budgets"].items():
+        if item["result"] == "over":
+            contract.because(f"The {name} budget is over by {item['measured'] - item['limit']:,}.", f"budgets.{name}.measured", f"Counted from {item['basis']}.")
+
+
 def budget(limit: int | None, measured: int | None, basis: str) -> dict[str, Any]:
     if limit is None:
         result = "not_set"
@@ -1064,7 +1504,7 @@ def budget(limit: int | None, measured: int | None, basis: str) -> dict[str, Any
 
 def make_report_data(path: Path, file_format: str, file_size: int, document: dict[str, Any],
                      binary_offset: int | None, binary_length: int | None,
-                     max_triangles: int | None, max_bytes: int | None) -> tuple[dict[str, Any], list[str]]:
+                     max_triangles: int | None, max_bytes: int | None) -> tuple[dict[str, Any], list[Any], array.array]:
     warnings: list[str] = []
     views, footprint = build_resources(
         document, file_format, path, file_size, binary_offset, binary_length, warnings,
@@ -1074,6 +1514,7 @@ def make_report_data(path: Path, file_format: str, file_size: int, document: dic
     geometry, mesh_rows = build_geometry(document, accessors, views, set(required_extensions), warnings)
     scenes = build_scenes(document, mesh_rows, accessors, warnings)
     materials = collect_texture_uses(document)
+    surface, triangles = build_surface(document, path, scenes, mesh_rows, binary_offset, binary_length)
     for row in footprint["resources"]:
         if row["status"] != "available":
             continue
@@ -1112,6 +1553,8 @@ def make_report_data(path: Path, file_format: str, file_size: int, document: dic
                    "asset_version": document["asset"]["version"], "generator": document["asset"].get("generator")},
         "geometry": {**geometry, "accessors": public_accessors},
         "scene": scenes,
+        "surface": surface,
+        "textures": build_textures(document, path, footprint, binary_offset, binary_length),
         "materials": materials,
         "file_footprint": footprint,
         "extensions_used": used_extensions,
@@ -1122,11 +1565,12 @@ def make_report_data(path: Path, file_format: str, file_size: int, document: dic
             "structure": "passed",
             "resource_completeness": "needs_attention" if resource_incomplete else "complete",
             "decoder_available": False,
-            "geometry_count_basis": "range-checked accessor metadata; index values are not scanned, so triangle totals are candidate primitive counts and may include degenerate faces",
+            "geometry_count_basis": "range-checked accessor metadata; budgets use these candidate counts, which may include faces with no area; surface reports the decoded triangles",
             "transform_basis": scenes["transform_note"],
         },
     }
-    return {"status": status, "summary": summary, "data": data}, warnings
+    explain_asset(data, warnings)
+    return {"status": status, "summary": summary, "data": data}, warnings, triangles
 
 
 def human_bytes(value: int | None) -> str:
@@ -1336,7 +1780,7 @@ def positive_or_zero(value: str) -> int:
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = contract.parser(
         description="Inspect a selected glTF/GLB export's geometry metadata, scene instances, resources, and explicit budgets."
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1345,6 +1789,7 @@ def make_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--max-triangles", type=positive_or_zero, help="user-supplied cap for active-scene triangle candidates")
     inspect.add_argument("--max-bytes", type=positive_or_zero, help="user-supplied cap for source plus unique local external files")
     inspect.add_argument("--report", type=Path, help="write a standalone static HTML report; the file must not already exist")
+    inspect.add_argument("--triangles", type=Path, help="write the decoded triangles as little-endian float32, 16 per triangle: three positions, three UVs, area")
     inspect.add_argument("--receipt", type=Path, help="write the JSON envelope to a new file; the file must not already exist")
     return parser
 
@@ -1352,17 +1797,17 @@ def make_parser() -> argparse.ArgumentParser:
 def run_inspection(args: argparse.Namespace) -> tuple[dict[str, Any], list[Path]]:
     path, file_format, file_size, document, binary_offset, binary_length = load_document(args.input)
     outputs: list[Path] = []
-    for raw_output in (args.report, args.receipt):
+    for raw_output in (args.report, args.triangles, args.receipt):
         if raw_output is None:
             continue
         output = raw_output.expanduser().resolve(strict=False)
         if output == path:
             raise AssetCheckError("Report and receipt paths must not overwrite the selected source file.", "output_conflict")
         if output in outputs:
-            raise AssetCheckError("Report and receipt paths must be different.", "output_conflict")
+            raise AssetCheckError("Report, triangle and receipt paths must be different.", "output_conflict")
         outputs.append(output)
 
-    result, warnings = make_report_data(
+    result, warnings, triangles = make_report_data(
         path, file_format, file_size, document, binary_offset, binary_length,
         args.max_triangles, args.max_bytes,
     )
@@ -1373,10 +1818,17 @@ def run_inspection(args: argparse.Namespace) -> tuple[dict[str, Any], list[Path]
     if args.report is not None:
         report_path = next(output_iter)
         artifacts.append({"path": str(report_path), "label": "Asset inspection report", "media_type": "text/html"})
+    triangles_path = next(output_iter) if args.triangles is not None else None
+    if triangles_path:
+        if not triangles:
+            raise AssetCheckError(f"No triangles were decoded: {result['data']['surface'].get('reason')}.", "surface_unavailable")
+        artifacts.append({"path": str(triangles_path), "label": "Decoded triangles", "media_type": "application/octet-stream"})
+        if sys.byteorder == "big":
+            triangles.byteswap()
     if args.receipt is not None:
         receipt_path = next(output_iter)
         artifacts.append({"path": str(receipt_path), "label": "JSON receipt", "media_type": "application/json"})
-    receipt = envelope(result["status"], result["summary"], result["data"], artifacts, warnings)
+    receipt = contract.envelope(result["status"], result["summary"], result["data"], artifacts, warnings)
     report_content = report_html(receipt, path, report_path).encode("utf-8") if report_path else None
     receipt_content = (json.dumps(receipt, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8") if receipt_path else None
     created: list[Path] = []
@@ -1384,6 +1836,9 @@ def run_inspection(args: argparse.Namespace) -> tuple[dict[str, Any], list[Path]
         if report_path is not None and report_content is not None:
             write_new_file(report_path, report_content)
             created.append(report_path)
+        if triangles_path is not None:
+            write_new_file(triangles_path, triangles.tobytes())
+            created.append(triangles_path)
         if receipt_path is not None and receipt_content is not None:
             write_new_file(receipt_path, receipt_content)
             created.append(receipt_path)
@@ -1398,19 +1853,14 @@ def run_inspection(args: argparse.Namespace) -> tuple[dict[str, Any], list[Path]
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = make_parser()
-    args = parser.parse_args(argv)
+    args = make_parser().parse_args(contract.begin(argv))
     try:
         receipt, _ = run_inspection(args)
     except AssetCheckError as exc:
-        print(json.dumps(envelope("error", str(exc), {"error_code": exc.code}), ensure_ascii=False))
-        return 1
+        return contract.finish("error", str(exc), {"error_code": exc.code})
     except OSError:
-        print(json.dumps(envelope("error", "The selected asset could not be inspected due to an operating system error.",
-                                  {"error_code": "io_error"}), ensure_ascii=False))
-        return 1
-    print(json.dumps(receipt, ensure_ascii=False, allow_nan=False))
-    return 0
+        return contract.finish("error", "The selected asset could not be inspected due to an operating system error.", {"error_code": "io_error"})
+    return contract.emit(receipt)
 
 
 if __name__ == "__main__":

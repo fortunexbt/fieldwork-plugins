@@ -10,15 +10,206 @@ import io
 import json
 import math
 import re
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, localcontext
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Iterable
 
 
 TOOL = "tablebeam"
-SCHEMA_VERSION = 1
+TOOL_VERSION = "0.2.0"
+
+# --- contract: written by scripts/sync_contract.py, edit scripts/contract_block.py ---
+class Contract:
+    """One run of one Fieldwork tool: the same flags in, the same envelope out.
+
+    Every tool accepts --json, --explain, --schema and --version in any position,
+    returns one of the exit codes below, and records which bytes it read.
+    """
+
+    VERSION = 2
+    EXIT_CODES = {"ok": 0, "error": 1, "usage": 2, "needs_attention": 3, "cancelled": 130}
+    FLAGS = {"--json", "--explain"}
+
+    def __init__(self, tool, version, commands):
+        self.tool = tool
+        self.version = version
+        self.commands = commands
+        self.as_json = False
+        self.explaining = False
+        self.command = None
+        self.argv = []
+        self.inputs = []
+        self.reasons = []
+
+    def begin(self, argv=None):
+        """Take the contract's own flags out of argv and return the rest."""
+        self.argv = list(sys.argv[1:] if argv is None else argv)
+        self.as_json = self.explaining = False
+        self.inputs, self.reasons = [], []
+        rest = [value for value in self.argv if value not in self.FLAGS]
+        self.as_json = "--json" in self.argv
+        self.explaining = "--explain" in self.argv
+        self.command = next((value for value in rest if value in self.commands), None)
+        if "--schema" in rest:
+            print(json.dumps(self.schema(), indent=2))
+            raise SystemExit(0)
+        if "--version" in rest:
+            print(f"{self.tool} {self.version}")
+            raise SystemExit(0)
+        return rest
+
+    def parser(self, **options):
+        contract = self
+
+        class Parser(argparse.ArgumentParser):
+            def error(self, message):
+                self.print_usage(sys.stderr)
+                raise SystemExit(contract.finish(
+                    "error", "The command arguments are incomplete or invalid.",
+                    {"error_code": "invalid_arguments", "reason": message}))
+
+        options.setdefault("prog", self.tool)
+        options.setdefault("epilog", (
+            "Every command also takes --json (one machine-readable envelope), --explain (why each "
+            "number is what it is), --schema and --version. Exit codes: 0 ok, 1 the operation failed, "
+            "2 bad arguments, 3 finished and something needs a decision."))
+        return Parser(**options)
+
+    def read(self, path, content=None):
+        """Record the exact bytes behind an answer."""
+        path = Path(path)
+        digest = hashlib.sha256()
+        if content is None:
+            size = 0
+            with path.open("rb") as stream:
+                while chunk := stream.read(1 << 20):
+                    digest.update(chunk)
+                    size += len(chunk)
+        else:
+            digest.update(content)
+            size = len(content)
+        record = {"name": path.name, "bytes": size, "sha256": digest.hexdigest()}
+        if record not in self.inputs:
+            self.inputs.append(record)
+        return record
+
+    def because(self, claim, at, why):
+        """Tie one plain sentence to the field that backs it (a dotted path into data)."""
+        self.reasons.append({"claim": claim, "at": at, "why": why})
+
+    def envelope(self, status, summary, data=None, artifacts=None, warnings=None):
+        data = data or {}
+        code = self.EXIT_CODES[status]
+        if status == "error":
+            data.setdefault("error_code", "operation_failed")
+            code = {"invalid_arguments": 2, "invalid_input": 2, "cancelled": 130}.get(data["error_code"], 1)
+        try:
+            tool_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        except OSError:
+            tool_hash = None
+        return {
+            "schema_version": self.VERSION,
+            "tool": self.tool,
+            "command": self.command,
+            "status": status,
+            "exit_code": code,
+            "summary": summary,
+            "data": data,
+            "explain": list(self.reasons) if self.explaining else None,
+            "artifacts": artifacts or [],
+            "warnings": [item if isinstance(item, dict) else {"code": "notice", "message": item} for item in warnings or []],
+            "provenance": {
+                "tool_version": self.version,
+                "tool_sha256": tool_hash,
+                "python": sys.version.split()[0],
+                "arguments": list(self.argv),
+                "inputs": list(self.inputs),
+            },
+        }
+
+    def emit(self, envelope):
+        """Print an envelope and return its exit code."""
+        for artifact in envelope["artifacts"]:
+            path = Path(artifact["path"])
+            if "sha256" not in artifact and path.is_file():
+                content = path.read_bytes()
+                artifact.update(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+        print(json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+              if self.as_json else self.text(envelope))
+        return envelope["exit_code"]
+
+    def finish(self, status, summary, data=None, artifacts=None, warnings=None):
+        return self.emit(self.envelope(status, summary, data, artifacts, warnings))
+
+    @staticmethod
+    def text(envelope):
+        lines = [f"{envelope['status'].replace('_', ' ')}: {envelope['summary']}"]
+        if envelope["status"] == "error":
+            lines.append(f"  code: {envelope['data'].get('error_code')}")
+            lines.extend(f"  {key}: {envelope['data'][key]}" for key in ("reason", "recommendation") if envelope["data"].get(key))
+        for reason in envelope["explain"] or []:
+            lines.append(f"  {reason['claim']}")
+            lines.append(f"      {reason['why']} [data.{reason['at']}]")
+        lines.extend(f"  warning, {item.get('code')}: {item.get('message')}" for item in envelope["warnings"])
+        lines.extend(f"  wrote {item['path']}" for item in envelope["artifacts"])
+        source = envelope["provenance"]
+        lines.extend(f"  read {item['name']}, {item['bytes']:,} bytes, sha256 {item['sha256'][:12]}" for item in source["inputs"])
+        lines.append(f"  {envelope['tool']} {source['tool_version']}, exit {envelope['exit_code']}; add --json for every field")
+        return "\n".join(lines)
+
+    def schema(self):
+        text, integer = {"type": "string"}, {"type": "integer", "minimum": 0}
+        sha = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        done = {"properties": {"status": {"enum": ["ok", "needs_attention"]}}}
+
+        def record(required, **properties):
+            return {"type": "object", "required": required, "properties": properties, "additionalProperties": False}
+
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": f"{self.tool} result envelope",
+            **record(
+                ["schema_version", "tool", "command", "status", "exit_code", "summary", "data",
+                 "explain", "artifacts", "warnings", "provenance"],
+                schema_version={"const": self.VERSION},
+                tool={"const": self.tool},
+                command={"enum": [*self.commands, None]},
+                status={"enum": ["ok", "needs_attention", "error"]},
+                exit_code={"enum": sorted(self.EXIT_CODES.values())},
+                summary={"type": "string", "minLength": 1},
+                data={"type": "object"},
+                explain={"oneOf": [{"type": "null"}, {"type": "array", "items": record(
+                    ["claim", "at", "why"], claim=text, at=text, why=text)}]},
+                artifacts={"type": "array", "items": record(
+                    ["path", "label", "media_type"], path=text, label=text, media_type=text, bytes=integer, sha256=sha)},
+                warnings={"type": "array", "items": {
+                    "type": "object", "required": ["code", "message"], "properties": {"code": text, "message": text}}},
+                provenance=record(
+                    ["tool_version", "tool_sha256", "python", "arguments", "inputs"],
+                    tool_version=text, tool_sha256={"oneOf": [sha, {"type": "null"}]}, python=text,
+                    arguments={"type": "array", "items": text},
+                    inputs={"type": "array", "items": record(["name", "bytes", "sha256"], name=text, bytes=integer, sha256=sha)}),
+            ),
+            "allOf": [
+                {"if": {"properties": {"status": {"const": "ok"}}}, "then": {"properties": {"exit_code": {"const": 0}}}},
+                {"if": {"properties": {"status": {"const": "needs_attention"}}}, "then": {"properties": {"exit_code": {"const": 3}}}},
+                {"if": {"properties": {"status": {"const": "error"}}}, "then": {"properties": {
+                    "exit_code": {"enum": [1, 2, 130]}, "data": {"required": ["error_code"]}}}},
+                *({"if": {"allOf": [{"properties": {"command": {"const": name}}}, done]},
+                   "then": {"properties": {"data": {"required": list(fields)}}}}
+                  for name, fields in self.commands.items()),
+            ],
+        }
+# --- end contract ---
+
+contract = Contract(TOOL, TOOL_VERSION, {
+    "profile": ("source", "delimiter", "profile"),
+    "query": ("source", "query", "matched_row_count", "source_coverage", "result_rows"),
+})
 MAX_INPUT_BYTES = 100 * 1024 * 1024
 MAX_ROWS = 250_000
 MAX_NUMERIC_DIGITS = 4_000
@@ -38,15 +229,17 @@ MEASURE_NAME = re.compile(
     re.IGNORECASE,
 )
 INTEGER_TEXT = re.compile(r"^[+-]?[0-9]+$")
+GROUPED_NUMBER = re.compile(r"^[+-]?[0-9]{1,3}(?:[,\u00a0' ][0-9]{3})+(?:\.[0-9]+)?$")
 DECIMAL_TEXT = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
 
 
 class TablebeamError(Exception):
     """An expected input, query, or output error with a stable code."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, **details: Any):
         super().__init__(message)
         self.code = code
+        self.details = details
 
 
 @dataclass
@@ -75,29 +268,6 @@ class SafeNumber:
     """A calculated finite number known to be safe to write as a CSV number."""
 
     text: str
-
-
-def _envelope(
-    status: str,
-    summary: str,
-    *,
-    data: dict[str, Any] | None = None,
-    warnings: list[dict[str, Any]] | None = None,
-    artifacts: list[dict[str, str]] | None = None,
-) -> dict[str, Any]:
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "tool": TOOL,
-        "status": status,
-        "summary": summary,
-        "data": data or {},
-        "artifacts": artifacts or [],
-        "warnings": warnings or [],
-    }
-
-
-def _print_envelope(value: dict[str, Any]) -> None:
-    print(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
 
 
 def _delimiter_value(value: str | None) -> str | None:
@@ -193,7 +363,9 @@ def _read_table(path: Path, encoding: str, delimiter_arg: str | None) -> CsvTabl
     if size > MAX_INPUT_BYTES:
         raise TablebeamError("source_too_large", f"CSV exceeds the {MAX_INPUT_BYTES // (1024 * 1024)} MiB input limit.")
     try:
-        text = path.read_text(encoding=encoding, errors="strict")
+        raw = path.read_bytes()
+        contract.read(path, raw)
+        text = raw.decode(encoding, errors="strict")
     except LookupError as exc:
         raise TablebeamError("unknown_encoding", f"Unknown text encoding {encoding!r}.") from exc
     except UnicodeDecodeError as exc:
@@ -303,6 +475,33 @@ def _parse_decimal(raw: str, *, location: str = "value") -> Decimal:
     return number
 
 
+def _blocking_values(values: Iterable[str | None]) -> dict[str, Any] | None:
+    """Explain a column that is almost numeric: which spellings stop it being a number.
+
+    Returns None unless at least half of the present cells are decimals and no more
+    than eight distinct other spellings are in the way.
+    """
+    numeric = 0
+    blocking: dict[str, dict[str, Any]] = {}
+    for row_id, value in enumerate(values, start=1):
+        if _is_missing(value):
+            continue
+        assert value is not None
+        try:
+            _parse_decimal(value)
+            numeric += 1
+        except TablebeamError:
+            entry = blocking.setdefault(value, {"value": value[:MAX_SAMPLE_VALUE_CHARS], "count": 0, "first_row_id": row_id,
+                                                "looks_like": "grouped_number" if GROUPED_NUMBER.fullmatch(value.strip()) else "marker_or_text"})
+            entry["count"] += 1
+            if len(blocking) > 8:
+                return None
+    stopped = sum(entry["count"] for entry in blocking.values())
+    if not blocking or numeric < stopped:
+        return None
+    return {"numeric_cells": numeric, "blocking_cells": stopped, "values": sorted(blocking.values(), key=lambda entry: -entry["count"])}
+
+
 def _column_type(name: str, values: Iterable[str | None]) -> tuple[str, bool, str]:
     present_count = 0
     all_decimal = True
@@ -365,8 +564,10 @@ def _profile(table: CsvTable, column_limit: int | None = MAX_INLINE_COLUMNS) -> 
         inferred_type, numeric_candidate, confidence = _column_type(
             name, (row.values[index] for row in table.rows)
         )
+        almost = _blocking_values(row.values[index] for row in table.rows) if inferred_type == "text" else None
         columns.append({
             "index": index,
+            "almost_numeric": almost,
             "name": name,
             "inferred_type": inferred_type,
             "numeric_candidate": numeric_candidate,
@@ -512,8 +713,8 @@ def _validate_spec(spec: Any) -> tuple[list[dict[str, Any]], list[str], dict[str
         if unknown:
             raise TablebeamError("invalid_query", f"Aggregate has unsupported field(s): {', '.join(sorted(map(str, unknown)))}.")
         op = aggregate.get("op")
-        if op not in {"count", "count_non_missing", "sum", "avg", "min", "max"}:
-            raise TablebeamError("invalid_query", "aggregate op must be count, count_non_missing, sum, avg, min, or max.")
+        if op not in {"count", "count_non_missing", "sum", "avg", "median", "min", "max"}:
+            raise TablebeamError("invalid_query", "aggregate op must be count, count_non_missing, sum, avg, median, min, or max.")
         column = aggregate.get("column")
         if op in {"count", "count_non_missing"}:
             if op == "count" and column is not None:
@@ -527,6 +728,33 @@ def _validate_spec(spec: Any) -> tuple[list[dict[str, Any]], list[str], dict[str
     elif group_by:
         raise TablebeamError("invalid_query", "group_by requires an aggregate.")
     return validated_filters, group_by, aggregate
+
+
+def _require_numeric(table: CsvTable, rows: list[SourceRow], column: str, index: int, op: str) -> None:
+    """Refuse arithmetic on text, and say exactly which cells are in the way."""
+    blockers: Counter[str] = Counter()
+    first: SourceRow | None = None
+    reason: TablebeamError | None = None
+    for row in rows:
+        value = row.values[index]
+        if _is_missing(value):
+            continue
+        assert value is not None
+        try:
+            _parse_decimal(value, location=f"column {column!r}, row {row.row_id}")
+        except TablebeamError as exc:
+            blockers[value[:MAX_SAMPLE_VALUE_CHARS]] += 1
+            if first is None:
+                first, reason = row, exc
+    if first is None or reason is None:
+        return
+    filters = [{"column": column, "op": "ne", "value": value} for value, _ in blockers.most_common(8)]
+    raise TablebeamError(
+        reason.code, f"{reason} {sum(blockers.values())} cell(s) in {column!r} stop {op}.",
+        column=column, row_id=first.row_id, line=first.line_start,
+        blocking_values=dict(blockers.most_common(8)), distinct_blocking_values=len(blockers),
+        suggested_filters=filters if len(blockers) <= 8 else None,
+        recommendation="Decide whether these cells mean missing. If they do, add the suggested filters to the query and run it again.")
 
 
 def _filter_rows(table: CsvTable, filters: list[dict[str, Any]]) -> list[SourceRow]:
@@ -668,6 +896,28 @@ def _average_value(values: list[Decimal]) -> dict[str, str] | None:
     return {"exact": f"{_int_to_ascii(numerator)}/{_int_to_ascii(denominator)}", "decimal": decimal_value}
 
 
+def _float_check(op: str, rows: list[SourceRow], index: int, value: Any) -> dict[str, str] | None:
+    """Compute the same answer with binary floats, to show what rounding would have done to it."""
+    numbers = [float(row.values[index]) for row in rows if not _is_missing(row.values[index])]
+    if not numbers or not all(math.isfinite(number) for number in numbers):
+        return None
+    total = 0.0
+    for number in numbers:
+        total += number
+    if op == "sum":
+        exact = Fraction(value)
+    else:
+        total /= len(numbers)
+        exact = Fraction(value["exact"])
+    if not math.isfinite(total):
+        return None
+    drift = Fraction(total) - exact
+    with localcontext() as context:
+        context.prec = 6
+        shown = str(Decimal(drift.numerator) / Decimal(drift.denominator))
+    return {"float": repr(total), "drift": shown}
+
+
 def _aggregate_value(op: str, rows: list[SourceRow], column: str | None, index: int | None) -> tuple[Any, int, int]:
     if op == "count":
         return len(rows), len(rows), 0
@@ -688,7 +938,7 @@ def _aggregate_value(op: str, rows: list[SourceRow], column: str | None, index: 
             assert raw is not None
             numbers.append(_parse_decimal(raw, location=f"column {column!r}, row {row.row_id}"))
         result = _sum_decimal_text(numbers)
-    elif op == "avg":
+    elif op in {"avg", "median"}:
         numbers = []
         for row in rows:
             raw = row.values[index]
@@ -697,7 +947,12 @@ def _aggregate_value(op: str, rows: list[SourceRow], column: str | None, index: 
                 continue
             assert raw is not None
             numbers.append(_parse_decimal(raw, location=f"column {column!r}, row {row.row_id}"))
-        result = _average_value(numbers)
+        if op == "median" and numbers:
+            numbers.sort()
+            middle = len(numbers) // 2
+            result = _average_value(numbers[middle:middle + 1] if len(numbers) % 2 else numbers[middle - 1:middle + 1])
+        else:
+            result = _average_value(numbers)
     elif op in {"min", "max"}:
         best_raw: str | None = None
         best_number: Decimal | None = None
@@ -810,11 +1065,14 @@ def _query_data(
     op = aggregate["op"]
     column = aggregate.get("column")
     measure_index = _header_index(table, column) if column is not None else None
+    if op not in {"count", "count_non_missing"}:
+        assert column is not None and measure_index is not None
+        _require_numeric(table, selected_rows, column, measure_index, op)
     grouped = _group_rows(selected_rows, table, group_by) if group_by else [({}, selected_rows)]
     result_rows: list[dict[str, Any]] = []
     full_result_rows: list[dict[str, Any]] | None = [] if include_json else None
     export_rows: list[dict[str, Any]] | None = [] if include_csv else None
-    if op == "avg":
+    if op in {"avg", "median"}:
         csv_columns = [*[f"group__{name}" for name in group_by], "value_exact", "value_decimal", "rows", "value_count", "missing_count", "source_row_count", "source_row_ids"]
     else:
         csv_columns = [*[f"group__{name}" for name in group_by], "value", "rows", "value_count", "missing_count", "source_row_count", "source_row_ids"]
@@ -825,6 +1083,7 @@ def _query_data(
             result_rows.append({
                 "group": group,
                 "value": value,
+                "float_check": _float_check(op, group_rows, measure_index, value) if op in {"sum", "avg"} and value is not None else None,
                 "rows": len(group_rows),
                 "value_count": value_count,
                 "missing_count": missing_count,
@@ -908,7 +1167,7 @@ def _query_data(
         remaining_groups = len(grouped) - len(summary_groups)
         if remaining_groups:
             rendered += f"; plus {remaining_groups:,} other groups"
-    elif op == "avg":
+    elif op in {"avg", "median"}:
         value = result_rows[0]["value"] if result_rows else None
         rendered = value["decimal"] if isinstance(value, dict) else "no values"
     else:
@@ -1011,8 +1270,20 @@ def _profile_command(args: argparse.Namespace) -> int:
     data = _inspection_data(table, None if args.all_columns else MAX_INLINE_COLUMNS)
     status = "needs_attention" if _has_attention(table.warnings) else "ok"
     summary = f"Inspected {len(table.rows):,} rows and {len(table.headers):,} columns in {table.path.name}."
-    _print_envelope(_envelope(status, summary, data=data, warnings=table.warnings))
-    return 0
+    almost = [(position, column) for position, column in enumerate(data["profile"]["columns"]) if column["almost_numeric"]]
+    warnings = list(table.warnings)
+    for position, column in almost:
+        tokens = ", ".join(repr(entry["value"]) for entry in column["almost_numeric"]["values"])
+        count = column["almost_numeric"]["blocking_cells"]
+        warnings.append({"code": "almost_numeric_column",
+                         "message": f"Column {column['name']!r} is numeric except for {count} cell(s): {tokens}. Arithmetic on it needs a filter.",
+                         "column": column["name"]})
+        contract.because(f"{column['name']} reads as text because {count} of its cells hold {tokens}.",
+                         f"profile.columns[{position}].almost_numeric.blocking_cells",
+                         "Only empty cells count as missing. Any other spelling stays as written until the query says what to do with it.")
+    contract.because(f"The delimiter is {data['delimiter']!r}.", "delimiter_detection.confidence",
+                     f"Found by {data['delimiter_detection']['method'].replace('_', ' ')} with {data['delimiter_detection']['confidence']} confidence.")
+    return contract.finish(status, summary, data, warnings=warnings)
 
 
 def _query_command(args: argparse.Namespace) -> int:
@@ -1036,7 +1307,7 @@ def _query_command(args: argparse.Namespace) -> int:
                 })
         else:
             assert full_data is not None
-            payload = (json.dumps({"schema_version": SCHEMA_VERSION, "tool": TOOL, "data": full_data}, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
+            payload = (json.dumps({"schema_version": contract.VERSION, "tool": TOOL, "data": full_data}, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
             escaped = 0
         if args.preview:
             data["export_preview"] = {
@@ -1060,12 +1331,31 @@ def _query_command(args: argparse.Namespace) -> int:
                 "media_type": "text/csv" if args.export_format == "csv" else "application/json",
             })
     status = "needs_attention" if _has_attention(table.warnings) else "ok"
-    _print_envelope(_envelope(status, summary, data=data, warnings=warnings, artifacts=artifacts))
-    return 0
+    _explain_query(data, len(table.rows))
+    return contract.finish(status, summary, data, artifacts, warnings)
+
+
+def _explain_query(data: dict[str, Any], row_count: int) -> None:
+    contract.because(f"{data['matched_row_count']:,} of {row_count:,} rows passed the filters.", "matched_row_count",
+                     "Filters combine with AND. A comparison skips an empty cell; it never treats one as zero.")
+    aggregate = data.get("aggregate")
+    if not aggregate or not data["result_rows"]:
+        return
+    row = data["result_rows"][0]
+    label = ", ".join(str(value) for value in row["group"].values()) or "all matching rows"
+    value = row["value"]
+    if isinstance(value, dict):
+        contract.because(f"{label}: {aggregate['op']} is exactly {value['exact']}.", "result_rows[0].value.exact",
+                         f"The decimals were added as integers at a shared exponent, then reduced as a fraction. {row['value_count']:,} cells went in and {row['missing_count']:,} were empty.")
+    if row.get("float_check"):
+        contract.because(f"Binary floats would have returned {row['float_check']['float']}.", "result_rows[0].float_check.drift",
+                         "The same cells added left to right as 64-bit floats, minus the exact answer. Shown for comparison and never used.")
+    contract.because(f"{label} came from {row['rows']:,} rows.", "result_rows[0].source_row_coverage.range_count",
+                     "Row IDs start at 1 after the header and are listed as inclusive ranges.")
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Profile and query a CSV with exact decimal arithmetic and source-row evidence.")
+    parser = contract.parser(description="Profile and query a CSV with exact decimal arithmetic and source-row evidence.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (("profile", "Inspect a CSV's headers, dialect, missing cells, and value shapes."),
                             ("query", "Run a declarative filter or aggregate query from a JSON spec.")):
@@ -1085,7 +1375,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(contract.begin(argv))
     if args.command == "query":
         if args.export is not None and args.export_format is None:
             parser.error("query --export requires --export-format csv or json")
@@ -1098,14 +1388,11 @@ def main(argv: list[str] | None = None) -> int:
             return _profile_command(args)
         return _query_command(args)
     except TablebeamError as exc:
-        _print_envelope(_envelope("error", str(exc), data={"error_code": exc.code}))
-        return 1
+        return contract.finish("error", str(exc), {"error_code": exc.code, **exc.details})
     except OSError as exc:
-        _print_envelope(_envelope("error", f"Operation failed: {exc.strerror or 'file operation failed'}.", data={"error_code": "io_error"}))
-        return 1
+        return contract.finish("error", f"Operation failed: {exc.strerror or 'file operation failed'}.", {"error_code": "io_error"})
     except (TypeError, ValueError) as exc:
-        _print_envelope(_envelope("error", f"Invalid input: {exc}.", data={"error_code": "invalid_input"}))
-        return 1
+        return contract.finish("error", f"Invalid input: {exc}.", {"error_code": "invalid_input"})
 
 
 if __name__ == "__main__":

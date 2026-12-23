@@ -331,11 +331,11 @@ class FrameLabTests(unittest.TestCase):
             output = io.StringIO()
             with redirect_stdout(output):
                 code = frame_lab.main(
-                    ["inspect", "--evidence-dir", str(evidence), "--run", "demo-baseline"]
+                    ["inspect", "--evidence-dir", str(evidence), "--run", "demo-baseline", "--json"]
                 )
             result = json.loads(output.getvalue())
             self.assertEqual(code, 0)
-            self.assertEqual(result["schema_version"], 1)
+            self.assertEqual(result["schema_version"], 2)
             self.assertEqual(result["tool"], "frame-lab")
             self.assertEqual(result["status"], "ok")
 

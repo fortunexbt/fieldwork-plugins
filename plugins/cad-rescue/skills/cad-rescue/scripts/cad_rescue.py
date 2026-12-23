@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
@@ -22,7 +23,7 @@ from typing import Any, Callable
 
 
 TOOL = "cad-rescue"
-SCHEMA_VERSION = 1
+TOOL_VERSION = "0.2.0"
 BRIDGE = Path(__file__).with_name("libredwg_bridge.mjs")
 MAX_DXF_BYTES = 256 * 1024 * 1024
 MAX_SVG_BYTES = 32 * 1024 * 1024
@@ -69,6 +70,198 @@ SVG_COLOR_RE = re.compile(r"^(?:#[0-9a-fA-F]{3,8}|[A-Za-z]{1,24})$")
 SVG_LENGTH_RE = re.compile(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:px)?$")
 
 
+# --- contract: written by scripts/sync_contract.py, edit scripts/contract_block.py ---
+class Contract:
+    """One run of one Fieldwork tool: the same flags in, the same envelope out.
+
+    Every tool accepts --json, --explain, --schema and --version in any position,
+    returns one of the exit codes below, and records which bytes it read.
+    """
+
+    VERSION = 2
+    EXIT_CODES = {"ok": 0, "error": 1, "usage": 2, "needs_attention": 3, "cancelled": 130}
+    FLAGS = {"--json", "--explain"}
+
+    def __init__(self, tool, version, commands):
+        self.tool = tool
+        self.version = version
+        self.commands = commands
+        self.as_json = False
+        self.explaining = False
+        self.command = None
+        self.argv = []
+        self.inputs = []
+        self.reasons = []
+
+    def begin(self, argv=None):
+        """Take the contract's own flags out of argv and return the rest."""
+        self.argv = list(sys.argv[1:] if argv is None else argv)
+        self.as_json = self.explaining = False
+        self.inputs, self.reasons = [], []
+        rest = [value for value in self.argv if value not in self.FLAGS]
+        self.as_json = "--json" in self.argv
+        self.explaining = "--explain" in self.argv
+        self.command = next((value for value in rest if value in self.commands), None)
+        if "--schema" in rest:
+            print(json.dumps(self.schema(), indent=2))
+            raise SystemExit(0)
+        if "--version" in rest:
+            print(f"{self.tool} {self.version}")
+            raise SystemExit(0)
+        return rest
+
+    def parser(self, **options):
+        contract = self
+
+        class Parser(argparse.ArgumentParser):
+            def error(self, message):
+                self.print_usage(sys.stderr)
+                raise SystemExit(contract.finish(
+                    "error", "The command arguments are incomplete or invalid.",
+                    {"error_code": "invalid_arguments", "reason": message}))
+
+        options.setdefault("prog", self.tool)
+        options.setdefault("epilog", (
+            "Every command also takes --json (one machine-readable envelope), --explain (why each "
+            "number is what it is), --schema and --version. Exit codes: 0 ok, 1 the operation failed, "
+            "2 bad arguments, 3 finished and something needs a decision."))
+        return Parser(**options)
+
+    def read(self, path, content=None):
+        """Record the exact bytes behind an answer."""
+        path = Path(path)
+        digest = hashlib.sha256()
+        if content is None:
+            size = 0
+            with path.open("rb") as stream:
+                while chunk := stream.read(1 << 20):
+                    digest.update(chunk)
+                    size += len(chunk)
+        else:
+            digest.update(content)
+            size = len(content)
+        record = {"name": path.name, "bytes": size, "sha256": digest.hexdigest()}
+        if record not in self.inputs:
+            self.inputs.append(record)
+        return record
+
+    def because(self, claim, at, why):
+        """Tie one plain sentence to the field that backs it (a dotted path into data)."""
+        self.reasons.append({"claim": claim, "at": at, "why": why})
+
+    def envelope(self, status, summary, data=None, artifacts=None, warnings=None):
+        data = data or {}
+        code = self.EXIT_CODES[status]
+        if status == "error":
+            data.setdefault("error_code", "operation_failed")
+            code = {"invalid_arguments": 2, "invalid_input": 2, "cancelled": 130}.get(data["error_code"], 1)
+        try:
+            tool_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        except OSError:
+            tool_hash = None
+        return {
+            "schema_version": self.VERSION,
+            "tool": self.tool,
+            "command": self.command,
+            "status": status,
+            "exit_code": code,
+            "summary": summary,
+            "data": data,
+            "explain": list(self.reasons) if self.explaining else None,
+            "artifacts": artifacts or [],
+            "warnings": [item if isinstance(item, dict) else {"code": "notice", "message": item} for item in warnings or []],
+            "provenance": {
+                "tool_version": self.version,
+                "tool_sha256": tool_hash,
+                "python": sys.version.split()[0],
+                "arguments": list(self.argv),
+                "inputs": list(self.inputs),
+            },
+        }
+
+    def emit(self, envelope):
+        """Print an envelope and return its exit code."""
+        for artifact in envelope["artifacts"]:
+            path = Path(artifact["path"])
+            if "sha256" not in artifact and path.is_file():
+                content = path.read_bytes()
+                artifact.update(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+        print(json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+              if self.as_json else self.text(envelope))
+        return envelope["exit_code"]
+
+    def finish(self, status, summary, data=None, artifacts=None, warnings=None):
+        return self.emit(self.envelope(status, summary, data, artifacts, warnings))
+
+    @staticmethod
+    def text(envelope):
+        lines = [f"{envelope['status'].replace('_', ' ')}: {envelope['summary']}"]
+        if envelope["status"] == "error":
+            lines.append(f"  code: {envelope['data'].get('error_code')}")
+            lines.extend(f"  {key}: {envelope['data'][key]}" for key in ("reason", "recommendation") if envelope["data"].get(key))
+        for reason in envelope["explain"] or []:
+            lines.append(f"  {reason['claim']}")
+            lines.append(f"      {reason['why']} [data.{reason['at']}]")
+        lines.extend(f"  warning, {item.get('code')}: {item.get('message')}" for item in envelope["warnings"])
+        lines.extend(f"  wrote {item['path']}" for item in envelope["artifacts"])
+        source = envelope["provenance"]
+        lines.extend(f"  read {item['name']}, {item['bytes']:,} bytes, sha256 {item['sha256'][:12]}" for item in source["inputs"])
+        lines.append(f"  {envelope['tool']} {source['tool_version']}, exit {envelope['exit_code']}; add --json for every field")
+        return "\n".join(lines)
+
+    def schema(self):
+        text, integer = {"type": "string"}, {"type": "integer", "minimum": 0}
+        sha = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        done = {"properties": {"status": {"enum": ["ok", "needs_attention"]}}}
+
+        def record(required, **properties):
+            return {"type": "object", "required": required, "properties": properties, "additionalProperties": False}
+
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": f"{self.tool} result envelope",
+            **record(
+                ["schema_version", "tool", "command", "status", "exit_code", "summary", "data",
+                 "explain", "artifacts", "warnings", "provenance"],
+                schema_version={"const": self.VERSION},
+                tool={"const": self.tool},
+                command={"enum": [*self.commands, None]},
+                status={"enum": ["ok", "needs_attention", "error"]},
+                exit_code={"enum": sorted(self.EXIT_CODES.values())},
+                summary={"type": "string", "minLength": 1},
+                data={"type": "object"},
+                explain={"oneOf": [{"type": "null"}, {"type": "array", "items": record(
+                    ["claim", "at", "why"], claim=text, at=text, why=text)}]},
+                artifacts={"type": "array", "items": record(
+                    ["path", "label", "media_type"], path=text, label=text, media_type=text, bytes=integer, sha256=sha)},
+                warnings={"type": "array", "items": {
+                    "type": "object", "required": ["code", "message"], "properties": {"code": text, "message": text}}},
+                provenance=record(
+                    ["tool_version", "tool_sha256", "python", "arguments", "inputs"],
+                    tool_version=text, tool_sha256={"oneOf": [sha, {"type": "null"}]}, python=text,
+                    arguments={"type": "array", "items": text},
+                    inputs={"type": "array", "items": record(["name", "bytes", "sha256"], name=text, bytes=integer, sha256=sha)}),
+            ),
+            "allOf": [
+                {"if": {"properties": {"status": {"const": "ok"}}}, "then": {"properties": {"exit_code": {"const": 0}}}},
+                {"if": {"properties": {"status": {"const": "needs_attention"}}}, "then": {"properties": {"exit_code": {"const": 3}}}},
+                {"if": {"properties": {"status": {"const": "error"}}}, "then": {"properties": {
+                    "exit_code": {"enum": [1, 2, 130]}, "data": {"required": ["error_code"]}}}},
+                *({"if": {"allOf": [{"properties": {"command": {"const": name}}}, done]},
+                   "then": {"properties": {"data": {"required": list(fields)}}}}
+                  for name, fields in self.commands.items()),
+            ],
+        }
+# --- end contract ---
+
+contract = Contract(TOOL, TOOL_VERSION, {
+    "inspect": ("format", "entity_count", "entity_types", "units", "extents"),
+    "preview": ("format", "preview_kind", "receipt"),
+    "recover": ("repairs", "validation", "receipt"),
+    "convert": ("converter", "validation", "receipt"),
+})
+
+
 class CadRescueError(Exception):
     def __init__(
         self,
@@ -76,7 +269,6 @@ class CadRescueError(Exception):
         message: str,
         *,
         status: str = "error",
-        exit_code: int = 1,
         details: dict[str, Any] | None = None,
         warnings: list[dict[str, str]] | None = None,
     ) -> None:
@@ -84,22 +276,8 @@ class CadRescueError(Exception):
         self.code = code
         self.message = message
         self.status = status
-        self.exit_code = exit_code
         self.details = details or {}
         self.warnings = warnings or []
-
-
-class JsonArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
-        self.print_usage(sys.stderr)
-        _emit(
-            _envelope(
-                "error",
-                "The command arguments are incomplete or invalid.",
-                data={"error_code": "invalid_arguments", "reason": message},
-            )
-        )
-        self.exit(2)
 
 
 def _envelope(
@@ -110,19 +288,7 @@ def _envelope(
     artifacts: list[dict[str, str]] | None = None,
     warnings: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "tool": TOOL,
-        "status": status,
-        "summary": summary,
-        "data": data or {},
-        "artifacts": artifacts or [],
-        "warnings": warnings or [],
-    }
-
-
-def _emit(value: dict[str, Any]) -> None:
-    print(json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False))
+    return {"status": status, "summary": summary, "data": data or {}, "artifacts": artifacts or [], "warnings": warnings or []}
 
 
 def _attention(code: str, message: str, **details: Any) -> CadRescueError:
@@ -130,7 +296,6 @@ def _attention(code: str, message: str, **details: Any) -> CadRescueError:
         code,
         message,
         status="needs_attention",
-        exit_code=0,
         details=details,
         warnings=[{"code": code, "message": message}],
     )
@@ -170,6 +335,7 @@ def _input_path(raw: str, *, allowed_suffixes: set[str]) -> Path:
             size_bytes=int(info.st_size),
             limit_bytes=max_bytes,
         )
+    contract.read(path)
     return path
 
 
@@ -230,17 +396,18 @@ def _preflight_output(output: Path, source: Path) -> Path:
     return target
 
 
-def _audit_item(item: Any) -> dict[str, str]:
+def _audit_item(item: Any) -> dict[str, Any]:
     code = getattr(item, "code", None)
     code_name = getattr(code, "name", None) or (str(code) if code is not None else "unknown")
     message = getattr(item, "message", None)
     if not isinstance(message, str) or not message:
         message = code_name.replace("_", " ").lower()
-    entity = getattr(item, "dxf_entity", None)
-    entity_type = entity.dxftype() if entity is not None and hasattr(entity, "dxftype") else ""
     result = {"code": code_name, "message": message}
-    if entity_type:
-        result["entity_type"] = entity_type
+    entity = getattr(item, "entity", None)
+    if entity is not None and getattr(entity, "is_alive", False) and hasattr(entity, "dxf"):
+        result["entity_type"] = entity.dxftype()
+        result["handle"] = entity.dxf.get("handle")
+        result["layer"] = entity.dxf.get("layer")
     return result
 
 
@@ -265,15 +432,185 @@ def _dxf_bounds(document: Any, bbox_module: Any) -> dict[str, float] | None:
         return None
 
 
+def _is_float_code(code: int) -> bool:
+    return 10 <= code <= 59 or 110 <= code <= 149 or 210 <= code <= 239 or 460 <= code <= 469 or 1010 <= code <= 1059
+
+
+def _repair_tags(raw: bytes) -> tuple[bytes, list[dict[str, Any]]]:
+    """Fix damage in the text of a DXF that a parser would drop or misread.
+
+    A DXF is a list of line pairs: a numeric group code, then its value. ezdxf's own
+    recovery reads "50,4" as 50, deletes entities whose handle repeats and gives up on a
+    section that never ends. Each of those is repairable from the text, so it happens
+    here, one recorded change at a time, before ezdxf sees the file.
+    """
+    if raw.startswith(b"AutoCAD Binary DXF"):
+        return raw, []
+    encoding = "utf-8"
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError:
+        encoding = "latin-1"  # Keeps every byte; only numbers and codes are edited.
+        text = raw.decode(encoding)
+    lines = text.splitlines()
+    pairs: list[list[Any]] = []
+    repairs: list[dict[str, Any]] = []
+
+    def note(code: str, message: str, at: int, before: str | None = None, after: str | None = None, outcome: str = "repaired") -> None:
+        repairs.append({"code": code, "message": message, "line": at + 1, "before": before, "after": after, "outcome": outcome, "pair": len(pairs)})
+
+    for index in range(0, len(lines) - 1, 2):
+        code_text, value = lines[index].strip(), lines[index + 1]
+        if not code_text.lstrip("-").isdigit():
+            guess = code_text.translate(str.maketrans("OoIl", "0011"))
+            if guess.isdigit():
+                note("GROUP_CODE_TYPO", "A group code held a letter where a digit belongs; a parser would skip the value.", index, code_text, guess)
+                code_text = guess
+            else:
+                return raw, []  # The pairing itself is broken; leave the whole file to ezdxf.
+        code = int(code_text)
+        if _is_float_code(code):
+            number = value.strip()
+            try:
+                float(number)
+            except ValueError:
+                fixed = re.match(r"[+-]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?", number)
+                if fixed:
+                    after = fixed.group().replace(",", ".")
+                    kind = "DECIMAL_COMMA" if "," in fixed.group() else "NUMBER_WITH_SUFFIX"
+                    note(kind, "A coordinate used a decimal comma; a parser would cut it at the comma." if kind == "DECIMAL_COMMA" else "A number carried extra characters after its digits.", index + 1, number, after)
+                    value = after
+        pairs.append([code, value, index])
+
+    # Split into records that start at group code 0, remembering the section of each.
+    starts = [position for position, pair in enumerate(pairs) if pair[0] == 0] + [len(pairs)]
+    records = [pairs[start:end] for start, end in zip(starts, starts[1:])]
+    lead = pairs[:starts[0]]
+    section, seen, highest = "", set(), 0
+    kept: list[list[list[Any]]] = []
+    owners: dict[int, dict[str, Any]] = {}
+    position = starts[0]
+    for record in records:
+        name = record[0][1].strip()
+        if name == "SECTION":
+            section = next((pair[1].strip() for pair in record if pair[0] == 2), "")
+        place = {"entity_type": name, "handle": None, "layer": next((pair[1].strip() for pair in record if pair[0] == 8), None)}
+        handle = next((pair for pair in record if pair[0] == (105 if name == "DIMSTYLE" else 5)), None)
+        if handle and section not in {"HEADER", "CLASSES"}:
+            value = handle[1].strip().upper()
+            try:
+                highest = max(highest, int(value, 16))
+            except ValueError:
+                pass
+            place["handle"] = value
+            if value in seen:
+                place["duplicate"] = handle
+            seen.add(value)
+        place["section"] = section
+        for offset in range(len(record)):
+            owners[position + offset] = place
+        position += len(record)
+        kept.append(record)
+        if name == "ENDSEC":
+            section = ""
+    for place in {id(item): item for item in owners.values()}.values():
+        tag = place.pop("duplicate", None)
+        if tag is None or place["section"] != "ENTITIES":
+            continue
+        highest += 1
+        before, after = place["handle"], f"{highest:X}"
+        tag[1] = after
+        place["handle"] = after
+        repairs.append({"code": "DUPLICATE_HANDLE", "message": "Two entities shared one handle; a parser would delete the second.", "line": tag[2] + 2,
+                        "before": before, "after": after, "outcome": "repaired", "place": place})
+
+    if not kept or kept[-1][0][1].strip() != "EOF":
+        end_line = len(lines) - 1
+        if section and kept:
+            last = kept[-1]
+            place = owners[position - len(last)]
+            if section in {"ENTITIES", "BLOCKS"} and last[0][1].strip() not in {"SECTION", "ENDSEC"}:
+                kept.pop()
+                repairs.append({"code": "CUT_OFF_ENTITY", "message": f"The file stops inside or right after this {last[0][1].strip()}, so it was left out.", "line": last[0][2] + 1,
+                                "before": None, "after": None, "outcome": "dropped", "place": place})
+            kept.append([[0, "ENDSEC", end_line]])
+            repairs.append({"code": "MISSING_SECTION_END", "message": f"The {section} section never ended; the end was written back so everything before the cut survives.",
+                            "line": end_line + 1, "before": None, "after": "ENDSEC", "outcome": "repaired", "place": {}})
+        kept.append([[0, "EOF", end_line]])
+    for item in repairs:
+        place = item.pop("place", None) or owners.get(item.pop("pair", -1), {})
+        item.pop("pair", None)
+        item.update(entity_type=place.get("entity_type"), handle=place.get("handle"), layer=place.get("layer"))
+    if not repairs:
+        return raw, []
+    body = "".join(f"{pair[0]:>3}\n{pair[1]}\n" for record in [lead, *kept] for pair in record)
+    return body.encode(encoding), repairs
+
+
 def _read_dxf_document(path: Path, ezdxf_module: Any) -> Any:
     try:
         return ezdxf_module.readfile(path)
     except Exception as exc:
         raise _attention(
             "dxf_parse_failed",
-            "The DXF parser could not read this drawing. Try DXF Recovery if the file appears truncated.",
+            "The DXF parser could not read this drawing. Run the recover command to repair a copy.",
             reason=exc.__class__.__name__,
         ) from exc
+
+
+def _linework(document: Any) -> Any:
+    """Yield every drawable entity, blocks expanded, as (entity, path or None)."""
+    _ezdxf, _bbox, disassemble, _recover, _units, (_command, make_path) = _dependency()
+    for count, entity in enumerate(disassemble.recursive_decompose(document.modelspace()), start=1):
+        if count > 250_000:
+            raise _attention("preview_entity_limit", "The expanded drawing contains too many entities to preview safely.", entities=count)
+        try:
+            geometry = make_path(entity)
+            box = geometry.bbox() if len(geometry) else None
+            usable = box is not None and box.has_data and all(math.isfinite(value) for value in (*box.extmin, *box.extmax))
+        except Exception:
+            usable = False
+        yield entity, geometry if usable else None
+
+
+def _check_linework(document: Any, bounds: dict[str, float] | None) -> dict[str, Any] | None:
+    """Look for what stops a cutter: outlines that almost close, and lines drawn twice."""
+    if bounds is None:
+        return None
+    diagonal = math.dist((bounds["min_x"], bounds["min_y"]), (bounds["max_x"], bounds["max_y"]))
+    touch, near = max(diagonal * 1e-6, 1e-9), diagonal * 0.002
+    ends: dict[tuple[int, int], list[tuple[float, float, str]]] = {}
+    drawn: dict[tuple[Any, ...], list[str]] = {}
+    paths = closed = 0
+    for entity, path in _linework(document):
+        if path is None:
+            continue
+        paths += 1
+        if paths > 50_000:
+            return {"status": "not_checked", "reason": "more than 50,000 paths"}
+        handle = str(entity.dxf.get("handle"))
+        shape = tuple((round(point.x / touch / 10), round(point.y / touch / 10)) for point in path.control_vertices())
+        drawn.setdefault(min(shape, shape[::-1]), []).append(handle)
+        if path.is_closed:
+            closed += 1
+            continue
+        for point in (path.start, path.end):
+            ends.setdefault((round(point.x / touch), round(point.y / touch)), []).append((point.x, point.y, handle))
+    # An end that meets nothing within the touch tolerance is loose. Neighbouring cells catch rounding.
+    loose = [items[0] for (x, y), items in ends.items()
+             if len(items) == 1 and not any((x + dx, y + dy) in ends for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy)]
+    gaps = []
+    taken: set[int] = set()
+    if len(loose) <= 4000:
+        found = sorted((math.dist(a[:2], b[:2]), i, j) for i, a in enumerate(loose) for j, b in enumerate(loose[:i]) if abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near)
+        for distance, i, j in found:
+            if distance <= near and i not in taken and j not in taken:
+                taken |= {i, j}
+                gaps.append({"from": [round(value, 6) for value in loose[i][:2]], "to": [round(value, 6) for value in loose[j][:2]],
+                             "distance": round(distance, 6), "handles": sorted({loose[i][2], loose[j][2]})})
+    doubles = [handles for handles in drawn.values() if len(handles) > 1]
+    return {"status": "checked", "paths": paths, "closed": closed, "loose_ends": len(loose), "gaps": gaps[:200], "drawn_twice": doubles[:200],
+            "touch_tolerance": round(touch, 9), "gap_limit": round(near, 6)}
 
 
 def _inspect_dxf(
@@ -336,7 +673,17 @@ def _inspect_dxf(
         "extents": bounds,
         "extents_basis": "computed_modelspace_entities",
         "audit": {"fixes": fixes, "errors": errors},
+        "linework": _check_linework(document, bounds),
     }
+    linework = data["linework"] or {}
+    if linework.get("gaps"):
+        gap = linework["gaps"][0]
+        warnings.append({"code": "open_outline", "message": f"{len(linework['gaps'])} outlines almost close; the first gap is {gap['distance']:g} {unit_name.lower() if unit_code else 'units'} wide."})
+        contract.because(f"Two line ends sit {gap['distance']:g} apart at {gap['from'][0]:g}, {gap['from'][1]:g} without touching.", "linework.gaps[0]",
+                         "A loose end is one that meets no other within a millionth of the drawing's diagonal. Two loose ends within a fifth of a percent of it count as a gap.")
+    if linework.get("drawn_twice"):
+        warnings.append({"code": "drawn_twice", "message": f"{len(linework['drawn_twice'])} lines are drawn more than once; a cutter would cut them again."})
+        contract.because(f"Entities {' and '.join(linework['drawn_twice'][0])} trace the same path.", "linework.drawn_twice[0]", "Their points match in either direction after rounding.")
     if converter:
         data["conversion"] = converter
     if not entity_count:
@@ -344,7 +691,7 @@ def _inspect_dxf(
         return _envelope("needs_attention", "The drawing has no model-space entities to inspect.", data=data, warnings=warnings)
     if bounds is None:
         warnings.append({"code": "extents_unavailable", "message": "No finite model-space bounds could be computed."})
-    status = "needs_attention" if errors or bounds is None else "ok"
+    status = "needs_attention" if errors or bounds is None or linework.get("gaps") or linework.get("drawn_twice") else "ok"
     summary = (
         f"Inspected {entity_count} model-space entities on {len(by_layer)} layers."
         if status == "ok"
@@ -639,6 +986,12 @@ def _safe_svg(source: Path) -> tuple[bytes, dict[str, Any], list[dict[str, str]]
     return ET.tostring(svg_root, encoding="utf-8", xml_declaration=True), report, warnings
 
 
+def _quote(value: str) -> str:
+    """Quote an XML attribute, dropping control characters XML cannot hold."""
+    clean = "".join(char for char in value if char >= " " and not 0xD800 <= ord(char) <= 0xDFFF and char not in "\ufffe\uffff")
+    return '"' + clean.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;") + '"'
+
+
 def _fmt(value: float) -> str:
     value = float(value)
     if not math.isfinite(value):
@@ -685,52 +1038,43 @@ def _path_svg_data(path: Any, Command: Any) -> str:
 
 
 def _dxf_preview(path: Path, *, source_format: str = "dxf", converter: dict[str, str] | None = None) -> tuple[bytes, dict[str, Any], list[dict[str, str]]]:
-    ezdxf, _bbox_module, disassemble, _recover, _units, path_api = _dependency()
+    ezdxf, _bbox_module, _disassemble, _recover, _units, _path_api = _dependency()
     document = _read_dxf_document(path, ezdxf)
+    return _draw_document(document, path, source_format, converter, {})
+
+
+def _draw_document(document: Any, path: Path, source_format: str, converter: dict[str, str] | None, marked: dict[str, str]) -> tuple[bytes, dict[str, Any], list[dict[str, str]]]:
+    """Draw a document as SVG linework. Entities whose handle is in `marked` are drawn in red and labelled with the repair."""
+    _ezdxf, _bbox, _disassemble, _recover, _units, (Command, _make_path) = _dependency()
     result = _inspect_dxf(path, source_format=source_format, converter=converter, parsed_document=document)
     if result["status"] == "needs_attention" and result["data"].get("entity_count", 0) == 0:
         raise _attention("empty_drawing", "The drawing has no model-space geometry to preview.", report=result["data"], warnings=result["warnings"])
     bounds = result["data"]["extents"]
-    Command, make_path = path_api
     path_data: list[str] = []
     unsupported: Counter[str] = Counter()
     drawable_bounds: list[float] | None = None
     expanded_entity_count = 0
-    for entity in disassemble.recursive_decompose(document.modelspace()):
+    for entity, geometry in _linework(document):
         expanded_entity_count += 1
-        if expanded_entity_count > 250_000:
-            raise _attention("preview_entity_limit", "The expanded drawing contains too many entities to preview safely.", entities=expanded_entity_count)
-        try:
-            geometry = make_path(entity)
-            if len(geometry) == 0:
-                unsupported[entity.dxftype()] += 1
-                continue
-            data = _path_svg_data(geometry, Command)
-            if data:
-                path_bounds = geometry.bbox()
-                if not path_bounds.has_data:
-                    unsupported[entity.dxftype()] += 1
-                    continue
-                current = [
-                    float(path_bounds.extmin.x),
-                    float(path_bounds.extmin.y),
-                    float(path_bounds.extmax.x),
-                    float(path_bounds.extmax.y),
-                ]
-                if not all(math.isfinite(value) for value in current):
-                    unsupported[entity.dxftype()] += 1
-                    continue
-                if drawable_bounds is None:
-                    drawable_bounds = current
-                else:
-                    drawable_bounds[0] = min(drawable_bounds[0], current[0])
-                    drawable_bounds[1] = min(drawable_bounds[1], current[1])
-                    drawable_bounds[2] = max(drawable_bounds[2], current[2])
-                    drawable_bounds[3] = max(drawable_bounds[3], current[3])
-                path_data.append(data)
-        except Exception:
+        if geometry is None:
             unsupported[entity.dxftype()] += 1
             continue
+        box = geometry.bbox()
+        current = [float(box.extmin.x), float(box.extmin.y), float(box.extmax.x), float(box.extmax.y)]
+        try:
+            data = _path_svg_data(geometry, Command)
+        except ValueError:
+            unsupported[entity.dxftype()] += 1
+            continue
+        if drawable_bounds is None:
+            drawable_bounds = current
+        else:
+            drawable_bounds = [min(drawable_bounds[0], current[0]), min(drawable_bounds[1], current[1]),
+                               max(drawable_bounds[2], current[2]), max(drawable_bounds[3], current[3])]
+        handle = str(entity.dxf.get("handle"))
+        labels = {"data-type": entity.dxftype(), "data-handle": handle, "data-layer": str(entity.dxf.get("layer", "0")), "data-repair": marked.get(handle)}
+        # Path data comes last so a label can never be mistaken for geometry.
+        path_data.append(" ".join(f"{name}={_quote(value)}" for name, value in labels.items() if value) + (' stroke="#d9381e" stroke-width="3"' if handle in marked else ' stroke="#17212b" stroke-width="1.25"') + f' d="{data}"')
     if not path_data:
         raise _attention(
             "no_preview_geometry",
@@ -754,7 +1098,7 @@ def _dxf_preview(path: Path, *, source_format: str = "dxf", converter: dict[str,
     view_x, view_y, view_width, view_height = _fit_viewbox(view_x, view_y, view_width, view_height)
     transform_y = 2 * view_y + view_height
     body = "\n".join(
-        f'<path d="{data}" fill="none" stroke="#17212b" stroke-width="1.25" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<path {data} fill="none" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/>'
         for data in path_data
     )
     background = f'<rect x="{_fmt(view_x)}" y="{_fmt(view_y)}" width="{_fmt(view_width)}" height="{_fmt(view_height)}" fill="#ffffff"/>'
@@ -913,8 +1257,18 @@ def _recover(args: argparse.Namespace) -> dict[str, Any]:
         raise CadRescueError("same_input_output", "Choose an output path separate from the source drawing.")
     if os.path.lexists(output):
         raise CadRescueError("output_exists", "The chosen output already exists; no file was replaced.")
+    preview = _preflight_output(Path(args.preview), source) if args.preview else None
+    if preview == output:
+        raise CadRescueError("same_input_output", "Choose different paths for the recovered drawing and its preview.")
+    raw = source.read_bytes()
     try:
-        document, recovery_auditor = recover_module.readfile(source)
+        ezdxf.readfile(source)
+        opened_before = True
+    except Exception:
+        opened_before = False
+    patched, repairs = _repair_tags(raw)
+    try:
+        document, recovery_auditor = recover_module.read(io.BytesIO(patched))
     except Exception as exc:
         raise _attention(
             "recovery_failed",
@@ -923,7 +1277,7 @@ def _recover(args: argparse.Namespace) -> dict[str, Any]:
         ) from exc
     recovery_fixes = [_audit_item(item) for item in getattr(recovery_auditor, "fixes", [])]
     recovery_errors = [_audit_item(item) for item in getattr(recovery_auditor, "errors", [])]
-    if not recovery_fixes and not recovery_errors:
+    if not repairs and not recovery_fixes and not recovery_errors:
         raise _attention("nothing_to_recover", "ezdxf found no repairable DXF structure; no copy was written.")
     try:
         final_audit = document.audit()
@@ -966,22 +1320,50 @@ def _recover(args: argparse.Namespace) -> dict[str, Any]:
     finally:
         if temporary_dir is not None:
             shutil.rmtree(temporary_dir, ignore_errors=True)
+    repairs.extend({"code": item["code"], "message": item["message"], "line": None, "before": None, "after": None,
+                    "outcome": "dropped" if item["code"].startswith("REMOVED_") else "repaired",
+                    "entity_type": item.get("entity_type"), "handle": item.get("handle"), "layer": item.get("layer")}
+                   for item in [*recovery_fixes, *recovery_errors])
+    for item in repairs:
+        entity = document.entitydb.get(item["handle"]) if item["handle"] else None
+        item["at"] = None
+        if entity is not None:
+            try:
+                centre = _bbox_module.extents([entity], fast=False).center
+                item["at"] = [round(centre.x, 6), round(centre.y, 6)]
+            except Exception:
+                pass  # The entity has no drawable extent; the repair is still listed.
+    dropped = sum(item["outcome"] == "dropped" for item in repairs)
     receipt = {"path": str(output), "sha256": _sha256(output), "size_bytes": output.stat().st_size}
+    artifacts = [{"path": receipt["path"], "label": "Recovered DXF copy", "media_type": "application/dxf"}]
+    if preview:
+        contents, _report, _warnings = _draw_document(document, source, "dxf", None, {item["handle"]: item["code"] for item in repairs if item["handle"] and item["at"]})
+        drawn = _atomic_write(preview, contents, source=source)
+        artifacts.append({"path": drawn["path"], "label": "Preview with repairs marked", "media_type": "image/svg+xml"})
+    entity_total = sum(source_entities.values())
+    first = repairs[0]
+    contract.because("The original does not open in a strict parser." if not opened_before else "The original opens, but its audit asks for changes.", "opened_before", "Read once with ezdxf's strict reader before any repair.")
+    contract.because(first["message"], "repairs[0]", f"Found at line {first['line']} of the source: {first['before']} became {first['after']}." if first["before"] else "Reported while the drawing was read; the entity and its handle are listed.")
+    if dropped:
+        lost = next(index for index, item in enumerate(repairs) if item["outcome"] == "dropped")
+        contract.because(f"{dropped} damaged {'entity' if dropped == 1 else 'entities'} could not be saved.", f"repairs[{lost}]", repairs[lost]["message"])
     return _envelope(
-        "ok",
-        f"Recovered and reopened a DXF with {len(source_entities)} model-space entities; the source file was preserved.",
+        "needs_attention" if dropped else "ok",
+        f"Repaired {len(repairs) - dropped} problems and kept {entity_total} entities"
+        + (f"; {dropped} could not be saved." if dropped else ".") + " The source file is unchanged.",
         data={
             "source_file": source.name,
             "source_sha256": _sha256(source),
             "output_sha256": receipt["sha256"],
-            "entity_count": sum(source_entities.values()),
-            "recovery_fixes": len(recovery_fixes),
-            "recovery_errors": recovery_errors,
+            "entity_count": entity_total,
+            "opened_before": opened_before,
+            "repairs": repairs,
+            "dropped": dropped,
             "validation": {"reopened": True, "remaining_audit_errors": 0, "entity_counts_preserved": True},
             "receipt": receipt,
         },
-        artifacts=[{"path": receipt["path"], "label": "Recovered DXF copy", "media_type": "application/dxf"}],
-        warnings=[{"code": "source_preserved", "message": "The original DXF was read only and remains unchanged."}],
+        artifacts=artifacts,
+        warnings=[{"code": "entities_dropped", "message": f"{dropped} damaged {'entity is' if dropped == 1 else 'entities are'} not in the recovered copy; redraw what is missing."}] if dropped else [],
     )
 
 
@@ -1035,9 +1417,9 @@ def _convert(args: argparse.Namespace) -> dict[str, Any]:
     )
 
 
-def _parser() -> JsonArgumentParser:
-    parser = JsonArgumentParser(prog="cad_rescue.py", description="Inspect and preview DXF/SVG drawings; convert DWG only with an explicit optional runtime.")
-    commands = parser.add_subparsers(dest="command", required=True, parser_class=JsonArgumentParser)
+def _parser() -> argparse.ArgumentParser:
+    parser = contract.parser(description="Inspect and preview DXF/SVG drawings; convert DWG only with an explicit optional runtime.")
+    commands = parser.add_subparsers(dest="command", required=True)
     for command, help_text in (
         ("inspect", "Report drawing geometry, units, layers, extents and diagnostics."),
         ("preview", "Create a safe generated SVG preview."),
@@ -1048,6 +1430,8 @@ def _parser() -> JsonArgumentParser:
         subparser.add_argument("--input", required=True, help="One selected .dxf, .svg or .dwg file as supported by the command.")
         if command in {"preview", "recover", "convert"}:
             subparser.add_argument("--output", required=True, help="New output path; existing files are never replaced.")
+        if command == "recover":
+            subparser.add_argument("--preview", help="Also write an SVG of the recovered drawing with every repaired entity in red.")
         if command in {"inspect", "preview", "convert"}:
             subparser.add_argument("--runtime-dir", help="Directory whose node_modules contains @mlightcad/libredwg-web@0.7.9 (DWG only).")
         subparser.set_defaults(handler={"inspect": _inspect, "preview": _preview, "recover": _recover, "convert": _convert}[command])
@@ -1055,22 +1439,16 @@ def _parser() -> JsonArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _parser()
     try:
-        args = parser.parse_args(argv)
+        args = _parser().parse_args(contract.begin(argv))
         result = args.handler(args)
     except CadRescueError as exc:
         result = _envelope(exc.status, exc.message, data={"error_code": exc.code, **exc.details}, warnings=exc.warnings)
-        _emit(result)
-        return exc.exit_code
     except KeyboardInterrupt:
-        _emit(_envelope("error", "The operation was interrupted.", data={"error_code": "cancelled"}))
-        return 130
+        result = _envelope("error", "The operation was interrupted.", data={"error_code": "cancelled"})
     except Exception as exc:
-        _emit(_envelope("error", "CAD Rescue could not complete this operation.", data={"error_code": "operation_failed", "reason": exc.__class__.__name__}))
-        return 1
-    _emit(result)
-    return 0
+        result = _envelope("error", "CAD Rescue could not complete this operation.", data={"error_code": "operation_failed", "reason": exc.__class__.__name__})
+    return contract.finish(**result)
 
 
 if __name__ == "__main__":

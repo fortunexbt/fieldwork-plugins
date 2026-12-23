@@ -32,7 +32,7 @@ class CadRescueCliTests(unittest.TestCase):
 
     def run_cli(self, *args: str) -> tuple[subprocess.CompletedProcess[str], dict]:
         completed = subprocess.run(
-            [sys.executable, str(CLI), *map(str, args)],
+            [sys.executable, str(CLI), "--json", *map(str, args)],
             text=True,
             capture_output=True,
             check=False,
@@ -44,7 +44,7 @@ class CadRescueCliTests(unittest.TestCase):
                 f"CLI did not return a JSON envelope: {completed.stdout!r}; "
                 f"stderr={completed.stderr!r}; {exc}"
             )
-        self.assertEqual(envelope.get("schema_version"), 1)
+        self.assertEqual(envelope.get("schema_version"), 2)
         self.assertEqual(envelope.get("tool"), "cad-rescue")
         return completed, envelope
 
@@ -159,7 +159,7 @@ class CadRescueCliTests(unittest.TestCase):
             "preview", "--input", str(self.source), "--output", str(preview)
         )
 
-        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
         self.assertEqual(envelope["status"], "needs_attention")
         self.assertGreater(envelope["data"]["source_extents"]["max_x"], 100_000)
         self.assertEqual(envelope["data"]["preview_extents"]["max_x"], 10)
@@ -205,7 +205,7 @@ class CadRescueCliTests(unittest.TestCase):
             encoding="utf-8",
         )
         blocked, blocked_report = self.run_cli("inspect", "--input", str(doctype))
-        self.assertEqual(blocked.returncode, 0, blocked.stderr)
+        self.assertEqual(blocked.returncode, 3, blocked.stderr)
         self.assertEqual(blocked_report["status"], "needs_attention")
         self.assertEqual(blocked_report["data"]["error_code"], "svg_external_declarations")
 
@@ -217,16 +217,16 @@ class CadRescueCliTests(unittest.TestCase):
         rendered, preview_report = self.run_cli(
             "preview", "--input", str(self.source), "--output", str(preview)
         )
-        self.assertEqual(inspected.returncode, 0, inspected.stderr)
+        self.assertEqual(inspected.returncode, 3, inspected.stderr)
         self.assertEqual(report["status"], "needs_attention")
         self.assertEqual(report["data"]["entity_count"], 0)
-        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        self.assertEqual(rendered.returncode, 3, rendered.stderr)
         self.assertEqual(preview_report["status"], "needs_attention")
         self.assertFalse(preview.exists())
 
         self.source.write_bytes(b"this is not a DXF drawing\n")
         malformed, malformed_report = self.run_cli("inspect", "--input", str(self.source))
-        self.assertEqual(malformed.returncode, 0, malformed.stderr)
+        self.assertEqual(malformed.returncode, 3, malformed.stderr)
         self.assertEqual(malformed_report["status"], "needs_attention")
         self.assertTrue(malformed_report["warnings"])
         self.assertNotIn("Traceback", malformed.stdout + malformed.stderr)
@@ -250,7 +250,7 @@ class CadRescueCliTests(unittest.TestCase):
 
     def test_invalid_cli_arguments_return_json_and_exit_two(self) -> None:
         completed = subprocess.run(
-            [sys.executable, str(CLI), "inspect"],
+            [sys.executable, str(CLI), "--json", "inspect"],
             text=True,
             capture_output=True,
             check=False,
@@ -273,11 +273,11 @@ class CadRescueCliTests(unittest.TestCase):
             "convert", "--input", str(dwg), "--output", str(output)
         )
 
-        self.assertEqual(inspected.returncode, 0, inspected.stderr)
+        self.assertEqual(inspected.returncode, 3, inspected.stderr)
         self.assertEqual(report["status"], "needs_attention")
         self.assertEqual(report["data"]["error_code"], "converter_runtime_required")
         self.assertIn("@mlightcad/libredwg-web@0.7.9", report["data"]["setup_command"])
-        self.assertEqual(converted.returncode, 0, converted.stderr)
+        self.assertEqual(converted.returncode, 3, converted.stderr)
         self.assertEqual(conversion["status"], "needs_attention")
         self.assertEqual(conversion["data"]["error_code"], "converter_runtime_required")
         self.assertFalse(output.exists())
@@ -297,7 +297,8 @@ class CadRescueCliTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(envelope["status"], "ok")
-        self.assertGreater(envelope["data"]["recovery_fixes"], 0)
+        self.assertIn("MISSING_SECTION_END", [item["code"] for item in envelope["data"]["repairs"]])
+        self.assertFalse(envelope["data"]["opened_before"])
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), source_hash)
         repaired = ezdxf.readfile(output)
         self.assertEqual(len(repaired.modelspace()), 4)
@@ -310,7 +311,7 @@ class CadRescueCliTests(unittest.TestCase):
         unchanged, unchanged_report = self.run_cli(
             "recover", "--input", str(self.source), "--output", str(output)
         )
-        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertEqual(unchanged.returncode, 3, unchanged.stderr)
         self.assertEqual(unchanged_report["status"], "needs_attention")
         self.assertEqual(unchanged_report["data"]["error_code"], "nothing_to_recover")
         self.assertFalse(output.exists())
@@ -332,6 +333,7 @@ class CadRescueOptionalDwgTests(unittest.TestCase):
                 [
                     sys.executable,
                     str(CLI),
+                    "--json",
                     "preview",
                     "--input",
                     str(source),

@@ -71,7 +71,7 @@ class ShipProofTests(unittest.TestCase):
 
     def run_cli(self, *args):
         completed = subprocess.run(
-            [sys.executable, str(SCRIPT), *map(str, args)],
+            [sys.executable, str(SCRIPT), "--json", *map(str, args)],
             cwd=ROOT,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

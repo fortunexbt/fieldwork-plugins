@@ -35,7 +35,7 @@ class SafeTidyCliTests(unittest.TestCase):
 
     def run_cli(self, *args: str) -> tuple[subprocess.CompletedProcess[str], dict]:
         completed = subprocess.run(
-            [sys.executable, str(CLI), *map(str, args)],
+            [sys.executable, str(CLI), "--json", *map(str, args)],
             text=True,
             capture_output=True,
             check=False,
@@ -47,7 +47,7 @@ class SafeTidyCliTests(unittest.TestCase):
                 f"CLI did not return a JSON envelope: {completed.stdout!r}; "
                 f"stderr={completed.stderr!r}; {exc}"
             )
-        self.assertEqual(envelope.get("schema_version"), 1)
+        self.assertEqual(envelope.get("schema_version"), 2)
         self.assertEqual(envelope.get("tool"), "safe-tidy")
         return completed, envelope
 
@@ -239,9 +239,8 @@ class SafeTidyCliTests(unittest.TestCase):
             "receipt": str(receipt_path),
         })()
         with mock.patch.object(SAFE_TIDY, "_move_link_then_unlink", side_effect=stop_after_first):
-            code, envelope = SAFE_TIDY.command_apply(args)
+            envelope = SAFE_TIDY.command_apply(args)
 
-        self.assertEqual(code, 1)
         self.assertEqual(envelope["status"], "needs_attention")
         self.assertEqual(envelope["data"]["moves_completed"], 1)
         self.assertTrue((self.root / "txt" / "a.txt").exists())
@@ -272,8 +271,7 @@ class SafeTidyCliTests(unittest.TestCase):
             "receipt": str(receipt_path),
         })()
         with mock.patch.object(SAFE_TIDY, "_move_link_then_unlink", side_effect=link_then_interrupt):
-            code, envelope = SAFE_TIDY.command_apply(args)
-        self.assertEqual(code, 1)
+            envelope = SAFE_TIDY.command_apply(args)
         self.assertEqual(envelope["data"]["moves_completed"], 0)
         self.assertTrue(source.exists())
         self.assertTrue((self.root / "txt" / "draft.txt").exists())
