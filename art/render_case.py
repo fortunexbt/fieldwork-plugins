@@ -264,7 +264,7 @@ def cad_rescue():
         dx, dy = 186, 28 * side
         length = math.hypot(dx, dy)
         nx, ny = -dy / length, dx / length
-        start, end = (-88, 5 * side), (98, 33 * side)
+        start = (-88, 5 * side)
         at = lambda t, w: (start[0] + dx * t + nx * w, start[1] + dy * t + ny * w)
         kit.plate([at(0, 5.5), at(0.62, 4.6), at(0.8, 2.8), at(0.8, -2.8), at(0.62, -4.6), at(0, -5.5)], 7, 15, M["steel"], 1.8)
         kit.plate([at(0.12, 1.6), at(0.55, 1.3), at(0.55, -1.3), at(0.12, -1.6)], 14.6, 15.15, M["dark_steel"], 0.2)

@@ -4,10 +4,10 @@
 // time is changed and the checker is asked again. Up to SAMPLES places are tried for each
 // field, so a field with six hundred entries counts no more than a field with one.
 //
-//   node scripts/score_checkers.mjs            write site/recorded/scores.json
-//   node scripts/score_checkers.mjs --check    only make sure every recorded answer holds
-//   node scripts/score_checkers.mjs --only ID  one plugin, printing every miss
-import { readFile, writeFile } from "node:fs/promises";
+//   node scripts/score_checkers.mjs [--only ID]  score every plugin, or one
+//   node scripts/score_checkers.mjs --publish    put the scores in site/recorded/scores.json
+//   node scripts/score_checkers.mjs --check      only make sure every recorded answer holds
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -62,7 +62,24 @@ export async function worldOf(run) {
   };
 }
 
-const catalog = await load("catalog.json"), scores = { plugins: {} };
+// Adds up what this script and plant_bugs.py left in .artifacts.
+async function publish() {
+  const scores = { plugins: {}, bugs: {} }, add = (list, key) => list.reduce((sum, item) => sum + item[key], 0), parts = await readdir(`${ROOT}.artifacts/bugs`);
+  for (const { id } of catalog.plugins) {
+    scores.plugins[id] = await load(`.artifacts/scores/${id}.json`);
+    const mine = await Promise.all(parts.filter((name) => name.startsWith(`${id}-`)).map((name) => load(`.artifacts/bugs/${name}`))), count = Number(parts.find((name) => name.startsWith(`${id}-`))?.match(/of(\d+)/)[1]);
+    if (mine.length !== count || new Set(mine.map((item) => item.seed)).size !== 1) throw new Error(`${id}: the planted bugs are incomplete or from different rounds`);
+    scores.bugs[id] = { seed: mine[0].seed, command: mine[0].command, ...Object.fromEntries(["planted", "stopped", "same", "caught", "missed"].map((key) => [key, add(mine, key)])), misses: mine.flatMap((item) => item.misses).sort() };
+  }
+  const all = Object.values(scores.plugins), bugs = Object.values(scores.bugs);
+  scores.total = { ...Object.fromEntries(["planted", "caught", "missed", "declared"].map((key) => [key, add(all, key)])), text: { planted: add(all.map((item) => item.text), "planted"), caught: add(all.map((item) => item.text), "caught") }, bugs: { planted: add(bugs, "planted"), changed: add(bugs, "caught") + add(bugs, "missed"), caught: add(bugs, "caught") } };
+  await writeFile(`${ROOT}site/recorded/scores.json`, `${JSON.stringify(scores, null, 1)}\n`);
+  console.log(scores.total);
+}
+
+const catalog = await load("catalog.json");
+if (args.includes("--publish")) { await publish(); process.exit(0); }
+await mkdir(`${ROOT}.artifacts/scores`, { recursive: true });
 let failed = false;
 for (const { id } of catalog.plugins) {
   if (only && id !== only) continue;
@@ -96,16 +113,10 @@ for (const { id } of catalog.plugins) {
     }
   }
   score.open = Object.keys(score.open ?? {});
-  scores.plugins[id] = score;
-  if (!args.includes("--check")) console.log(`${id}: ${score.caught} of ${score.planted} wrong answers caught, ${score.missed} missed, ${score.declared} in ${score.open.length} fields listed as not checked; ${score.text.caught} of ${score.text.planted} wrong sentences caught`);
+  if (args.includes("--check")) continue;
+  await writeFile(`${ROOT}.artifacts/scores/${id}.json`, JSON.stringify(score));
+  console.log(`${id}: ${score.caught} of ${score.planted} wrong answers caught, ${score.missed} missed, ${score.declared} in ${score.open.length} fields listed as not checked; ${score.text.caught} of ${score.text.planted} wrong sentences caught`);
   if (only) { console.log(score.misses); console.log(score.open.join("\n")); }
 }
 if (args.includes("--check")) console.log(failed ? "Some recorded answers do not hold." : "Every recorded answer holds.");
-else if (!only) {
-  const all = Object.values(scores.plugins), sum = (key) => all.reduce((count, item) => count + item[key], 0);
-  scores.total = { planted: sum("planted"), caught: sum("caught"), missed: sum("missed"), declared: sum("declared"), text: { planted: all.reduce((n, i) => n + i.text.planted, 0), caught: all.reduce((n, i) => n + i.text.caught, 0) } };
-  let bugs = {}; try { bugs = (await load("site/recorded/scores.json")).bugs ?? {}; } catch { /* First run. */ }
-  await writeFile(`${ROOT}site/recorded/scores.json`, `${JSON.stringify({ ...scores, bugs }, null, 1)}\n`);
-  console.log(scores.total);
-}
 process.exit(failed ? 1 : 0);

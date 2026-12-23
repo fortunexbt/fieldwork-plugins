@@ -12,7 +12,6 @@
       "short": "Compare frame pacing",
       "description": "Measure the frame times of any game from a CSV: the true 1% and 0.1% lows, the stutters and where they fall, and whether two runs differ by more than their own noise. For Minecraft it also validates Frame Bench captures and checks a local macOS benchmark setup.",
       "category": "Gaming",
-      "color": "#28624B",
       "keywords": [
         "minecraft",
         "shaders",
@@ -76,7 +75,6 @@
       "short": "Fit the limit. Keep the moment",
       "description": "Probe a video, calculate a plan for a chosen file-size limit, and encode a verified copy with FFmpeg. Preserve duration and original files, keep audio when feasible, and see the exact output size and encoding choices. Requires file execution access plus FFmpeg and FFprobe.",
       "category": "Productivity",
-      "color": "#B14F32",
       "keywords": [
         "video",
         "compression",
@@ -219,7 +217,6 @@
       "short": "Exact answers. Source rows.",
       "description": "Inspect CSV files and answer aggregate, filter and grouping questions with exact decimal arithmetic. Keep long identifiers and raw values intact, inspect the source rows behind an answer, and export reusable results. Calculation runs locally in the execution environment; it does not call an AI provider.",
       "category": "Data & Analytics",
-      "color": "#325AA0",
       "keywords": [
         "csv",
         "spreadsheet",
@@ -288,7 +285,6 @@
       "short": "Check what actually shipped",
       "description": "Compare expected release assets and content markers with a supplied live URL. Report matches, stale bytes, missing resources and checks that could not be completed. Prepare a repository handoff with revision and working-tree evidence. HTTP verification does not claim visual or full user-flow validation.",
       "category": "Developer Tools",
-      "color": "#67519B",
       "keywords": [
         "deployment",
         "release",
@@ -384,7 +380,6 @@
       "short": "Organize with a way back",
       "description": "Inspect a chosen directory, find byte-identical files, and preview a file organization plan. Apply reviewed moves with a receipt and undo unchanged moves later. Never deletes files or overwrites conflicts. Skips repositories, symlinks and unsupported cloud placeholders rather than treating them as clutter.",
       "category": "Productivity",
-      "color": "#9C711F",
       "keywords": [
         "files",
         "organization",
@@ -511,7 +506,6 @@
       "short": "Understand a difficult drawing",
       "description": "Inspect DXF, SVG and DWG drawings, report layers, units and extents, and create a safe geometry preview. DWG uses a separately installed LibreDWG Web runtime; DXF recovery validates an exported copy while preserving the original. A preview is not a certified CAD repair.",
       "category": "Design",
-      "color": "#297A88",
       "keywords": [
         "cad",
         "dxf",
@@ -588,7 +582,6 @@
       "short": "Find repeated CI waste",
       "description": "Analyze GitHub Actions runs to find repeated failures, cancelled work and long-running workflows. Show the calculations and links behind each recommendation. Runtime is not billed cost; billing estimates require real usage data. This plugin does not disable workflows.",
       "category": "Developer Tools",
-      "color": "#AF465F",
       "keywords": [
         "github",
         "actions",
@@ -643,7 +636,6 @@
       "short": "Know what your 3D scene costs",
       "description": "Inspect glTF and GLB exports for geometry counts, textures, materials, external resources and required extensions. Compare the actual asset against explicit budgets and identify missing resources. Reports do not substitute for frame-rate measurements on target devices.",
       "category": "Design",
-      "color": "#427060",
       "keywords": [
         "gltf",
         "glb",

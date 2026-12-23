@@ -32,7 +32,7 @@ code, pre { font-family: var(--mono); font-size: 0.86em; }
 .plain-button { min-height: 44px; padding: 0 2px; border: 0; background: none; font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; }
 
 /* The lid */
-.lid { position: relative; display: grid; grid-template: auto 1fr / minmax(0, 6fr) minmax(0, 7fr); column-gap: clamp(28px, 5vw, 84px); min-height: max(228px, calc(100svh - 100vw * 0.4375)); padding: 0 var(--pad) 22px; background: var(--shell) url(art/shell.webp) center / 640px; color: #f2f6f9; }
+.lid { position: relative; display: grid; grid-template: auto 1fr / minmax(0, 6fr) minmax(0, 7fr); column-gap: clamp(28px, 5vw, 84px); min-height: max(228px, calc(100svh - 100vw * 0.4375)); padding: 0 var(--pad) 22px; background: var(--shell); color: #f2f6f9; }
 .lid > header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; min-height: 60px; }
 .wordmark { font-weight: 800; font-size: 21px; letter-spacing: -0.02em; text-decoration: none; }
 .lid nav, footer nav { display: flex; gap: 26px; }

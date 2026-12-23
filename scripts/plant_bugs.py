@@ -7,8 +7,9 @@ The broken tool then answers, and its checker reads that answer. A bug can end t
 ways: the tool fails or gives the same answer (nothing to catch), or it gives a
 different answer, which the checker should call broken.
 
-    python scripts/plant_bugs.py              all tools, results into site/recorded/scores.json
-    python scripts/plant_bugs.py --plugin ID  one tool, printing every bug that got through
+    python scripts/plant_bugs.py                               every tool
+    python scripts/plant_bugs.py --plugin ID [--part 1/3]      one tool, or a third of its bugs
+    node scripts/score_checkers.mjs --publish                  put the counts in site/recorded/scores.json
 """
 import argparse
 import ast
@@ -16,7 +17,6 @@ import copy
 import functools
 import http.server
 import json
-import os
 import random
 import shutil
 import subprocess
@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCORES = ROOT / "site" / "recorded" / "scores.json"
+PARTS = ROOT / ".artifacts" / "bugs"
 BUGS = 120
 SEED = "round 1"
 COMMANDS = {
@@ -153,7 +153,7 @@ def judge(plugin: dict, tree: ast.Module, site: tuple[int, str], truth: dict, vo
         shutil.rmtree(work, ignore_errors=True)
 
 
-def score(plugin: dict, parent: Path, port: int, workers: int) -> dict:
+def score(plugin: dict, parent: Path, port: int, workers: int, part: int, parts: int) -> dict:
     tool = script_for(plugin["id"])
     text = tool.read_text()
     command = [part.format(port=port) for part in COMMANDS[plugin["id"]]]
@@ -169,7 +169,7 @@ def score(plugin: dict, parent: Path, port: int, workers: int) -> dict:
     skip = range(marks[0], marks[-1] + 1) if len(marks) >= 2 else range(0)
     tree = ast.parse(text)
     places = sites(tree, set(json.loads(seen.read_text())), skip)
-    chosen = random.Random(f"{SEED} {plugin['id']}").sample(places, min(BUGS, len(places)))
+    chosen = random.Random(f"{SEED} {plugin['id']}").sample(places, min(BUGS, len(places)))[part - 1::parts]
     with ThreadPoolExecutor(workers) as pool:
         ends = list(pool.map(lambda site: judge(plugin, tree, site, truths[0], volatile, command, parent), chosen))
     count = {name: sum(end == name for end, _ in ends) for name in ("stopped", "same", "caught", "missed")}
@@ -179,8 +179,10 @@ def score(plugin: dict, parent: Path, port: int, workers: int) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plugin", action="append")
-    parser.add_argument("--workers", type=int, default=max(2, (os.cpu_count() or 4) // 2))
+    parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--part", default="1/1", metavar="I/N")
     args = parser.parse_args()
+    part, parts = map(int, args.part.split("/"))
     plugins = [item for item in json.loads((ROOT / "catalog.json").read_text())["plugins"] if not args.plugin or item["id"] in args.plugin]
 
     class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -189,19 +191,15 @@ def main() -> int:
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT / "samples" / "shipproof")))
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    results = {}
     with tempfile.TemporaryDirectory(prefix="fieldwork-bugs-") as temporary:
         for plugin in plugins:
-            found = score(plugin, Path(temporary).resolve(), server.server_port, args.workers)
-            results[plugin["id"]] = found
+            found = score(plugin, Path(temporary).resolve(), server.server_port, args.workers, part, parts)
+            PARTS.mkdir(parents=True, exist_ok=True)
+            (PARTS / f"{plugin['id']}-{part}of{parts}.json").write_text(json.dumps({"seed": SEED, **found}))
             print(f"{plugin['id']}: {found['planted']} bugs planted, {found['caught'] + found['missed']} changed the answer, {found['caught']} caught, {found['missed']} missed", flush=True)
             if args.plugin:
                 print("\n".join(found["misses"]))
     server.shutdown()
-    if not args.plugin:
-        scores = json.loads(SCORES.read_text())
-        scores["bugs"] = results
-        SCORES.write_text(json.dumps(scores, indent=1) + "\n")
     return 0
 
 

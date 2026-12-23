@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 import zipfile
@@ -12,22 +13,18 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
-TEXT_SUFFIXES = {".py", ".md", ".json", ".csv", ".txt", ".svg", ".java", ".swift", ".pyj", ".yaml", ".yml", ".toml", ".html", ".js", ".css"}
+TEXT_SUFFIXES = {".py", ".mjs", ".md", ".json", ".csv", ".txt", ".svg", ".java", ".swift", ".pyj", ".yaml", ".yml", ".toml", ".html", ".js", ".css"}
+ICON_TURNS = {"tablebeam": 45, "asset-check": 45, "cad-rescue": 45}
+# Drawn on top of the outline, in the instrument's own millimetres, y down.
+ICON_FACES = {
+    "frame-lab": '<rect x="-46" y="-72" width="92" height="82" rx="6" fill="#f4f1e4"/><path d="M-32-22A46 46 0 0 1 32-22" fill="none" stroke="#14263a" stroke-width="6"/><path d="M0 4 22-34" stroke="#d3271f" stroke-width="7" stroke-linecap="round"/><circle cy="44" r="13" fill="#86aecb"/>',
+    "tablebeam": '<circle cy="-42" r="42" fill="#e8f1f7"/>',
+    "ci-spend-check": '<circle cy="8" r="42" fill="#f4f1e4"/><path d="M0 8V-24" stroke="#d3271f" stroke-width="7" stroke-linecap="round"/>',
+    "safe-tidy": '<circle cx="-24" cy="-1" r="25" fill="#f4f1e4"/>',
+}
 FORBIDDEN_NAMES = {".env", ".DS_Store", ".app.json", ".mcp.json", "mcp.json", "credentials.json", "id_rsa", "id_ed25519"}
 EXCLUDED_DIRS = {"__pycache__", ".git", ".pytest_cache", ".venv", "node_modules"}
 SECRET_PATTERN = re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{30,}|sk-(?:proj-)?[A-Za-z0-9_-]{30,}|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----)")
-
-ICON_SHAPES = {
-    "frame-lab": '<path d="M12 40h8l5-17 9 27 7-18h11"/><path d="M12 14h12M12 14v10M52 14H40M52 14v10M12 52h12M12 52V42M52 52H40M52 52V42"/>',
-    "fit-to-upload": '<rect x="12" y="18" width="40" height="31" rx="5"/><path d="m27 25 13 8-13 8z"/><path d="M20 10v8M44 10v8M20 54h24"/>',
-    "tablebeam": '<rect x="12" y="12" width="40" height="40" rx="4"/><path d="M12 25h40M26 12v40M12 38h40"/><path d="m34 43 4 4 8-9"/>',
-    "shipproof": '<path d="m32 9 20 9v15c0 11-9 18-20 22-11-4-20-11-20-22V18z"/><path d="m22 32 7 7 14-15"/>',
-    "safe-tidy": '<path d="M10 21V15h17l6 7h21v28H10z"/><path d="M23 33h17M23 40h10"/><path d="m38 36 5-5 5 5M43 31v12"/>',
-    "cad-rescue": '<path d="M12 50V14h32v24H28v12zM12 27h16M28 14v24"/><path d="M38 48h15M45 41v14"/>',
-    "ci-spend-check": '<path d="M13 49V35M26 49V25M39 49V14M10 54h44"/><circle cx="48" cy="37" r="9"/><path d="M48 32v6l4 2"/>',
-    "asset-check": '<path d="m32 9 21 12v24L32 57 11 45V21zM11 21l21 12 21-12M32 33v24M22 15l21 12"/>'
-}
-
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -38,6 +35,19 @@ def dump_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
+def icon(root, plugin_id):
+    """The instrument lying in its pocket, from the same outlines the foam is cut to."""
+    pockets = read_json(root / "art" / "pockets.json")
+    outline, turn = pockets["tools"][plugin_id]["silhouette"], math.radians(ICON_TURNS.get(plugin_id, 0))
+    turned = [(x * math.cos(turn) - y * math.sin(turn), -(x * math.sin(turn) + y * math.cos(turn))) for x, y in outline]
+    (left, right), (top, bottom) = ((min(axis), max(axis)) for axis in zip(*turned))
+    scale = 47 / max(right - left, bottom - top)
+    path = "M" + " ".join(f"{32 + (x - (left + right) / 2) * scale:.1f} {32 + (y - (top + bottom) / 2) * scale:.1f}" for x, y in turned) + "Z"
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="13" fill="#86aecb"/>'
+            f'<path d="{path}" fill="#f2661c" stroke="#f2661c" stroke-width="5" stroke-linejoin="round"/><path d="{path}" fill="#14263a"/>'
+            f'<g transform="translate(32 32) scale({scale:.4f}) translate({-(left + right) / 2:.2f} {-(top + bottom) / 2:.2f}) rotate({-math.degrees(turn):.0f})">{ICON_FACES.get(plugin_id, "")}</g></svg>\n')
+
+
 def generate_metadata(root=ROOT):
     catalog = read_json(root / "catalog.json")
     market = {"name": catalog["name"], "interface": {"displayName": catalog["display_name"]}, "plugins": []}
@@ -45,8 +55,7 @@ def generate_metadata(root=ROOT):
         plugin_id = item["id"]
         plugin = root / "plugins" / plugin_id
         (plugin / "assets").mkdir(parents=True, exist_ok=True)
-        icon = f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="{item["color"]}"/><g fill="none" stroke="#fffaf2" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">{ICON_SHAPES[plugin_id]}</g></svg>\n'
-        (plugin / "assets" / "icon.svg").write_text(icon, encoding="utf-8")
+        (plugin / "assets" / "icon.svg").write_text(icon(root, plugin_id), encoding="utf-8")
         license_id = item.get("license", "MIT")
         if license_id == "MIT" and not (plugin / "LICENSE").exists():
             (plugin / "LICENSE").write_bytes((root / "LICENSE").read_bytes())
@@ -60,7 +69,7 @@ def generate_metadata(root=ROOT):
             "websiteURL": homepage, "supportURL": catalog["website"] + "/support.html",
             "privacyPolicyURL": catalog["website"] + "/privacy.html",
             "termsOfServiceURL": catalog["website"] + "/terms.html",
-            "defaultPrompt": item["prompts"], "brandColor": item["color"],
+            "defaultPrompt": item["prompts"], "brandColor": "#14263A",
             "composerIcon": "./assets/icon.svg", "logo": "./assets/icon.svg",
         }
         manifest = {
