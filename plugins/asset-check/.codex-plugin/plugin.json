@@ -1,9 +1,9 @@
 {
   "name": "asset-check",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Inspect glTF and GLB exports for geometry counts, textures, materials, external resources and required extensions. Compare the actual asset against explicit budgets and identify missing resources. Reports do not substitute for frame-rate measurements on target devices.",
   "author": {
-    "name": "Fortune",
+    "name": "fortunexbt",
     "url": "https://github.com/fortunexbt/fieldwork-plugins"
   },
   "homepage": "https://fortunexbt.github.io/fieldwork-plugins/#asset-check",
@@ -20,7 +20,7 @@
     "displayName": "Asset Check",
     "shortDescription": "Know what your 3D scene costs",
     "longDescription": "Inspect glTF and GLB exports for geometry counts, textures, materials, external resources and required extensions. Compare the actual asset against explicit budgets and identify missing resources. Reports do not substitute for frame-rate measurements on target devices.",
-    "developerName": "Fortune",
+    "developerName": "fortunexbt",
     "category": "Design",
     "capabilities": [
       "Inspect 3D asset structure",

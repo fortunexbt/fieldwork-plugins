@@ -1,9 +1,9 @@
 {
   "name": "safe-tidy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Inspect a chosen directory, find byte-identical files, and preview a file organization plan. Apply reviewed moves with a receipt and undo unchanged moves later. Never deletes files or overwrites conflicts. Skips repositories, symlinks and unsupported cloud placeholders rather than treating them as clutter.",
   "author": {
-    "name": "Fortune",
+    "name": "fortunexbt",
     "url": "https://github.com/fortunexbt/fieldwork-plugins"
   },
   "homepage": "https://fortunexbt.github.io/fieldwork-plugins/#safe-tidy",
@@ -20,7 +20,7 @@
     "displayName": "Safe Tidy",
     "shortDescription": "Organize with a way back",
     "longDescription": "Inspect a chosen directory, find byte-identical files, and preview a file organization plan. Apply reviewed moves with a receipt and undo unchanged moves later. Never deletes files or overwrites conflicts. Skips repositories, symlinks and unsupported cloud placeholders rather than treating them as clutter.",
-    "developerName": "Fortune",
+    "developerName": "fortunexbt",
     "category": "Productivity",
     "capabilities": [
       "Inspect a selected folder",

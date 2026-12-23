@@ -29,13 +29,18 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg librsvg2-bin
       - name: Verify functional behavior
         run: python -m unittest discover -s tests -v
-      - name: Run every catalog demo against the real tools
-        run: python scripts/run_demos.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Check that the recordings are current and still hold
+        run: |
+          python scripts/sync_contract.py --check
+          python scripts/record_demos.py --check
+          node scripts/score_checkers.mjs --check
       - name: Check Python and JavaScript
         run: |
-          ruff check scripts tests plugins --exclude '**/assets/harness/**' --select F,E9
-          node --check site/app.js
-          node --input-type=module --check < site/run/worker.js
+          ruff check scripts tests plugins art --exclude '**/assets/harness/**' --exclude scripts/contract_block.py --select F,E9
+          for file in checks/*.mjs scripts/*.mjs site/app/*.js site/app/views/*.js site/run/*.js; do node --input-type=module --check < "$file"; done
       - name: Validate distributable metadata
         run: |
           python scripts/release.py metadata

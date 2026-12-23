@@ -10,17 +10,17 @@
 <body>
 <header class="topbar">
 <a href="./" class="wordmark">Fieldwork</a>
-<a href="./">Back to the collection</a>
+<a href="./">Back to the tools</a>
 </header>
 <main class="document">
-<h1>Use the tool where<br>the work lives.</h1>
+<h1>Getting it running</h1>
 <h2>Install in Codex</h2>
 <p>Run <code>codex plugin marketplace add fortunexbt/fieldwork-plugins</code> once. Then install the plugin you need, for example <code>codex plugin add tablebeam@fieldwork</code>. Start a new chat to load the installed skill. In the desktop app, browse the Fieldwork marketplace under Plugins.</p>
 <h2>Execution requirements</h2>
-<p>These packages contain skills and scripts. They require an execution-capable host with access to the selected input. Python 3.11 or newer is the base requirement. Fit to Upload additionally uses FFmpeg and FFprobe. Minecraft live capture requires the supported local macOS game setup. CAD conversion and GitHub inspection have their own documented dependencies.</p>
+<p>These packages contain skills and scripts. They require an execution-capable host with access to the selected input. Python 3.11 or newer is the base requirement. Fit to Upload additionally uses FFmpeg and FFprobe. Recording Minecraft frames needs the supported macOS game setup; reading a frame log does not. The checker that ships with each plugin needs Node 20 or newer. CAD conversion and GitHub inspection have their own documented dependencies.</p>
 <p>A web or mobile chat does not automatically gain access to your computer's files, games or installed executables. A skill can explain or analyze evidence only where the required execution tools and input files are available. Check each plugin's instructions before using it on a new platform.</p>
 <h2>Try it in the browser first</h2>
-<p>The catalog page runs each plugin's script in your browser on a real public input, credited in the panel. The numbers describe that input, not your computer or your data. Installed, each plugin works only on the files you name.</p>
+<p>The front page shows a recorded answer from each tool, then runs the same script in your browser. The samples are credited beside the answer. You can also open your own file there: it is read in the page and not uploaded. Installed, each plugin works only on the files you name.</p>
 <h2>Report a problem</h2>
 <p>Open an issue with the plugin version, operating system, command, observed result and a small synthetic input. Keep private data out of public reports. <a href="https://github.com/fortunexbt/fieldwork-plugins/issues">Open the issue tracker</a>
 </p>
@@ -28,7 +28,7 @@
 <p>Direct source and marketplace distribution are separate from approval in OpenAI's public plugin directory. Installing from this repository does not mean a plugin has been approved there.</p>
 </main>
 <footer>
-<span>Fieldwork, by Fortune</span>
+<span>Fieldwork by fortunexbt</span>
 <div>
 <a href="privacy.html">Privacy</a>
 <a href="terms.html">License &amp; terms</a>

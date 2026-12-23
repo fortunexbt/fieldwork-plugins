@@ -1,9 +1,9 @@
 {
   "name": "fit-to-upload",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Probe a video, calculate a plan for a chosen file-size limit, and encode a verified copy with FFmpeg. Preserve duration and original files, keep audio when feasible, and see the exact output size and encoding choices. Requires file execution access plus FFmpeg and FFprobe.",
   "author": {
-    "name": "Fortune",
+    "name": "fortunexbt",
     "url": "https://github.com/fortunexbt/fieldwork-plugins"
   },
   "homepage": "https://fortunexbt.github.io/fieldwork-plugins/#fit-to-upload",
@@ -20,7 +20,7 @@
     "displayName": "Fit to Upload",
     "shortDescription": "Fit the limit. Keep the moment",
     "longDescription": "Probe a video, calculate a plan for a chosen file-size limit, and encode a verified copy with FFmpeg. Preserve duration and original files, keep audio when feasible, and see the exact output size and encoding choices. Requires file execution access plus FFmpeg and FFprobe.",
-    "developerName": "Fortune",
+    "developerName": "fortunexbt",
     "category": "Productivity",
     "capabilities": [
       "Inspect media streams",

@@ -10,7 +10,7 @@
       "destination": "bin/Fox.bin",
       "file_id": {
         "device": 16777232,
-        "inode": 790526361,
+        "inode": 790862913,
         "mode": 420
       },
       "sha256": "c7d0d8de28a84d5b25623037f88e063e1502495a2ee6c55f182c61161ad12f80",
@@ -21,7 +21,7 @@
       "destination": "gltf/Fox.gltf",
       "file_id": {
         "device": 16777232,
-        "inode": 790526359,
+        "inode": 790862910,
         "mode": 420
       },
       "sha256": "6ddcabf511c0257b87dedf6ac51f1bdb6f21e570eee5fa7c4fa6162d055cb002",
@@ -32,7 +32,7 @@
       "destination": "png/Texture 2.png",
       "file_id": {
         "device": 16777232,
-        "inode": 790526358,
+        "inode": 790862908,
         "mode": 420
       },
       "sha256": "61c8b109ee7f8bf262791933380fafb1465f7b51cbe6472c2d21eff0b31f83a1",
@@ -43,7 +43,7 @@
       "destination": "png/Texture.png",
       "file_id": {
         "device": 16777232,
-        "inode": 790526357,
+        "inode": 790862904,
         "mode": 420
       },
       "sha256": "61c8b109ee7f8bf262791933380fafb1465f7b51cbe6472c2d21eff0b31f83a1",
@@ -54,29 +54,29 @@
       "destination": "dxf/case-foam (1).dxf",
       "file_id": {
         "device": 16777232,
-        "inode": 790526356,
+        "inode": 790862902,
         "mode": 420
       },
-      "sha256": "75081316310494b244f3171a952cb19bd8b5eab9d0b7c97c750b8abf93075859",
-      "size_bytes": 37074,
+      "sha256": "a0287058971552eb2ff16b17e23829dc723a1ac7c30d151832a8af00df39a845",
+      "size_bytes": 37109,
       "source": "case-foam (1).dxf"
     },
     {
       "destination": "dxf/case-foam.dxf",
       "file_id": {
         "device": 16777232,
-        "inode": 790526355,
+        "inode": 790862901,
         "mode": 420
       },
-      "sha256": "7e4d22a62eda15f3205cb52c5afe4c9614857b7f49830d254cd56bab6ab0735f",
-      "size_bytes": 41489,
+      "sha256": "b2a911e7ad35a636cc2d9dd8904695859362029cd9782cdbcaad912c503dc2b2",
+      "size_bytes": 41524,
       "source": "case-foam.dxf"
     },
     {
       "destination": "csv/penguins (1).csv",
       "file_id": {
         "device": 16777232,
-        "inode": 790526353,
+        "inode": 790862899,
         "mode": 420
       },
       "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
@@ -87,7 +87,7 @@
       "destination": "csv/penguins copy.csv",
       "file_id": {
         "device": 16777232,
-        "inode": 790526354,
+        "inode": 790862900,
         "mode": 420
       },
       "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
@@ -98,7 +98,7 @@
       "destination": "csv/penguins.csv",
       "file_id": {
         "device": 16777232,
-        "inode": 790526352,
+        "inode": 790862898,
         "mode": 420
       },
       "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
@@ -109,7 +109,7 @@
       "destination": "mjs/pyodide.mjs",
       "file_id": {
         "device": 16777232,
-        "inode": 790526362,
+        "inode": 790862914,
         "mode": 420
       },
       "sha256": "6f1d60f7bf529beb300f0f47983c921d3982363640ba20af0e38efdddbc66109",
@@ -118,8 +118,8 @@
     }
   ],
   "organization": "extension-folders",
-  "plan_sha256": "63ff090ff2b8872452eca31aae539e928b839bed70b0e100361d3d5863e20c40",
-  "root": "/private/tmp/fieldwork-p5x9xf59/inbox",
+  "plan_sha256": "4f44c5a3aca071869ab219911445b237c9434eb3143fb3414f8f95c694269cec",
+  "root": "/private/tmp/fieldwork-5u0eb_c5/inbox",
   "schema_version": 1,
   "scope": "direct-files-only",
   "skipped": [],

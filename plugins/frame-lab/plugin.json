@@ -1,10 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "frame-lab",
-  "version": "0.1.0",
-  "description": "Compare compatible Minecraft frame captures, catch invalid measurements, and inspect a supported local benchmark setup. Inspect frame-time tails and true 1% lows; differing profiles are flagged before a winner is reported. Live capture requires a supported macOS Minecraft installation; saved evidence can be analyzed in an execution-capable environment.",
+  "version": "0.2.0",
+  "description": "Measure the frame times of any game from a CSV: the true 1% and 0.1% lows, the stutters and where they fall, and whether two runs differ by more than their own noise. For Minecraft it also validates Frame Bench captures and checks a local macOS benchmark setup.",
   "author": {
-    "name": "Fortune",
+    "name": "fortunexbt",
     "url": "https://github.com/fortunexbt/fieldwork-plugins"
   },
   "homepage": "https://fortunexbt.github.io/fieldwork-plugins/#frame-lab",
@@ -19,10 +19,10 @@
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "Minecraft Performance Lab",
+        "displayName": "Frame Lab",
         "shortDescription": "Compare frame pacing",
-        "longDescription": "Compare compatible Minecraft frame captures, catch invalid measurements, and inspect a supported local benchmark setup. Inspect frame-time tails and true 1% lows; differing profiles are flagged before a winner is reported. Live capture requires a supported macOS Minecraft installation; saved evidence can be analyzed in an execution-capable environment.",
-        "developerName": "Fortune",
+        "longDescription": "Measure the frame times of any game from a CSV: the true 1% and 0.1% lows, the stutters and where they fall, and whether two runs differ by more than their own noise. For Minecraft it also validates Frame Bench captures and checks a local macOS benchmark setup.",
+        "developerName": "fortunexbt",
         "category": "Gaming",
         "capabilities": [
           "Analyze frame captures",
@@ -34,7 +34,7 @@
         "privacyPolicyURL": "https://fortunexbt.github.io/fieldwork-plugins/privacy.html",
         "termsOfServiceURL": "https://fortunexbt.github.io/fieldwork-plugins/terms.html",
         "defaultPrompt": [
-          "Compare these Minecraft captures and show which run is smoother.",
+          "Which of these two frame logs is smoother, and is the difference real?",
           "Check whether my Minecraft benchmark results are a fair comparison.",
           "Help me prepare a supported local Minecraft benchmark."
         ],

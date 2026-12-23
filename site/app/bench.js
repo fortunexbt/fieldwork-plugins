@@ -93,7 +93,7 @@ export async function openBench(host, id) {
     const made = (result?.artifacts ?? []).map((file) => run.names().find((name) => file.path.endsWith(name))).filter(Boolean);
     const button = (label, text) => h('button', { type: 'button', class: 'plain-button', onclick: (event) => copy(text, event.currentTarget) }, label);
     papers.replaceChildren(
-      h('div', { class: 'install' }, h('h3', {}, 'Give it to your agent'), h('p', {}, `${item.runtime} Free, MIT licensed, one Python file.`),
+      h('div', { class: 'install' }, h('h3', {}, 'Give it to your agent'), h('p', {}, `${item.runtime} One Python file, ${id === 'cad-rescue' ? 'GPL-3.0' : 'MIT'} licensed.`),
         h('pre', {}, h('code', {}, `codex plugin marketplace add fortunexbt/fieldwork-plugins\ncodex plugin add ${id}@fieldwork`)), button('Copy the two commands', `codex plugin marketplace add fortunexbt/fieldwork-plugins\ncodex plugin add ${id}@fieldwork`),
         h('p', {}, 'Then ask for something like this:'), h('ul', { class: 'prompts' }, item.prompts.map((prompt) => h('li', {}, h('q', {}, prompt), button('Copy', prompt)))),
         h('p', { class: 'files' }, h('a', { href: `cli/${id}.py`, download: item.entrypoint }, 'The tool'), h('a', { href: `check/${id}.mjs`, download: 'check.mjs' }, 'Its checker'), h('a', { href: `${catalog.repository}/tree/main/plugins/${id}` }, 'Source'))),

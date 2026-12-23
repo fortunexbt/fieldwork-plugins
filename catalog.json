@@ -2,15 +2,15 @@
   "name": "fieldwork",
   "display_name": "Fieldwork",
   "version": "0.2.0",
-  "publisher": "Fortune",
+  "publisher": "fortunexbt",
   "repository": "https://github.com/fortunexbt/fieldwork-plugins",
   "website": "https://fortunexbt.github.io/fieldwork-plugins",
   "plugins": [
     {
       "id": "frame-lab",
-      "name": "Minecraft Performance Lab",
+      "name": "Frame Lab",
       "short": "Compare frame pacing",
-      "description": "Compare compatible Minecraft frame captures, catch invalid measurements, and inspect a supported local benchmark setup. Inspect frame-time tails and true 1% lows; differing profiles are flagged before a winner is reported. Live capture requires a supported macOS Minecraft installation; saved evidence can be analyzed in an execution-capable environment.",
+      "description": "Measure the frame times of any game from a CSV: the true 1% and 0.1% lows, the stutters and where they fall, and whether two runs differ by more than their own noise. For Minecraft it also validates Frame Bench captures and checks a local macOS benchmark setup.",
       "category": "Gaming",
       "color": "#28624B",
       "keywords": [
@@ -25,7 +25,7 @@
         "Diagnose local setup"
       ],
       "prompts": [
-        "Compare these Minecraft captures and show which run is smoother.",
+        "Which of these two frame logs is smoother, and is the difference real?",
         "Check whether my Minecraft benchmark results are a fair comparison.",
         "Help me prepare a supported local Minecraft benchmark."
       ],

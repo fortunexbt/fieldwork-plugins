@@ -18,7 +18,7 @@ import ezdxf
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "plugins" / "cad-rescue" / "skills" / "cad-rescue" / "scripts" / "cad_rescue.py"
-SAMPLE_DXF = ROOT / "samples" / "cad-rescue" / "usa.dxf"
+SAMPLE_DXF = ROOT / "samples" / "cad-rescue" / "case-foam.dxf"
 
 
 class CadRescueCliTests(unittest.TestCase):
@@ -92,19 +92,19 @@ class CadRescueCliTests(unittest.TestCase):
         self.assertAlmostEqual(data["extents"]["max_x"], 1_000_000_034.0)
         self.assertAlmostEqual(data["extents"]["max_y"], 2_000_000_014.0)
 
-    def test_sample_drawing_from_ezdxf_inspects_and_previews(self) -> None:
+    def test_sample_drawing_inspects_and_previews(self) -> None:
         original_hash = hashlib.sha256(SAMPLE_DXF.read_bytes()).hexdigest()
         inspected, report = self.run_cli("inspect", "--input", str(SAMPLE_DXF))
-        output = self.root / "usa-preview.svg"
+        output = self.root / "case-foam-preview.svg"
         previewed, preview = self.run_cli(
             "preview", "--input", str(SAMPLE_DXF), "--output", str(output)
         )
 
         self.assertEqual(inspected.returncode, 0, inspected.stderr)
         self.assertEqual(report["status"], "ok")
-        self.assertEqual(report["data"]["entity_count"], 59)
-        self.assertEqual(report["data"]["units"]["status"], "not_declared")
-        self.assertEqual(set(report["data"]["layers"]), {"BORDERS"})
+        self.assertEqual(report["data"]["entity_count"], 25)
+        self.assertEqual(report["data"]["units"]["name"], "Millimeters")
+        self.assertEqual({name: layer["entities"] for name, layer in report["data"]["layers"].items()}, {"FOAM_EDGE": 8, "POCKETS": 8, "FINGER_HOLES": 5, "SCREWS": 4})
         self.assertEqual(previewed.returncode, 0, previewed.stderr)
         self.assertEqual(preview["status"], "ok")
         self.assertGreater(preview["data"]["paths_written"], 0)
@@ -304,6 +304,32 @@ class CadRescueCliTests(unittest.TestCase):
         self.assertEqual(len(repaired.modelspace()), 4)
         self.assertEqual(len(repaired.audit().errors), 0)
         self.assertTrue(any(item["path"] == str(output) for item in envelope["artifacts"]))
+
+    def test_recover_puts_silently_misread_geometry_back(self) -> None:
+        """The damaged sample opens in ezdxf alone, with wrong shapes. The repair restores the original ones."""
+        fixed = self.root / "fixed.dxf"
+        completed, envelope = self.run_cli("recover", "--input", str(SAMPLE_DXF.with_name("case-foam-damaged.dxf")), "--output", str(fixed))
+        self.assertEqual(completed.returncode, 3, completed.stderr)
+        self.assertEqual(envelope["data"]["repaired"], 8)
+
+        def shapes(path: Path) -> list[tuple]:
+            found = []
+            for item in ezdxf.readfile(path).modelspace():
+                kind = item.dxftype()
+                if kind == "CIRCLE":
+                    points = (*item.dxf.center, item.dxf.radius)
+                elif kind == "ARC":
+                    points = (*item.dxf.center, item.dxf.radius, item.dxf.start_angle, item.dxf.end_angle)
+                elif kind == "LINE":
+                    points = (*item.dxf.start, *item.dxf.end)
+                else:
+                    points = tuple(value for point in item.get_points() for value in point)
+                found.append((kind, item.dxf.layer, tuple(round(value, 3) for value in points)))
+            return sorted(found, key=str)
+
+        repaired, original = shapes(fixed), shapes(SAMPLE_DXF)
+        self.assertEqual(len(repaired), 24)
+        self.assertEqual([shape for shape in repaired if shape not in original], [])
 
     def test_recover_does_not_create_an_unchanged_copy_or_overwrite_a_target(self) -> None:
         self.make_drawing()
