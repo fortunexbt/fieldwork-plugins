@@ -25,6 +25,9 @@ REAL = {"which": shutil.which, "run": subprocess.run, "popen": subprocess.Popen,
 
 
 def install(name, source):
+    os.makedirs("/cli", exist_ok=True)
+    with open("/cli/" + name + ".py", "w", encoding="utf-8", newline="") as handle:  # The tool reads itself for its own SHA-256.
+        handle.write(source)
     PROGRAM[name] = compile(source, name + ".py", "exec")
 
 
@@ -128,8 +131,7 @@ class MediaProcess:
 
 
 def prepare(with_media=False):
-    if not hasattr(os, "link"):
-        os.link = link
+    os.link = link
     urllib.request.build_opener = lambda *handlers: XhrOpener()
     shutil.which = (lambda name, *_, **__: "/media/" + name if name in {"ffmpeg", "ffprobe"} else REAL["which"](name)) if with_media else REAL["which"]
     subprocess.run = media_run if with_media else REAL["run"]

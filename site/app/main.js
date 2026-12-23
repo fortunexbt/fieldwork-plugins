@@ -105,8 +105,8 @@ const scores = document.getElementById('scores');
 async function drawScores() {
   const { plugins, bugs } = await (await fetch('recorded/scores.json')).json();
   scores.append(...catalog.plugins.map(({ id }) => {
-    const { planted, caught, missed, declared } = plugins[id], bug = bugs[id], changed = bug.caught + bug.missed, bar = (share, name) => h('i', { class: name, style: { flex: share } });
-    return h('li', {}, h('a', { href: `#${id}` }, SHORT[id]), h('div', { class: 'bar', role: 'img', 'aria-label': `${caught} of ${planted} caught, ${missed} missed, ${declared} in fields it says it cannot check` }, bar(caught, 'caught'), bar(missed, 'missed'), bar(declared, 'declared')), h('span', {}, `${caught} of ${planted}`), h('span', {}, `${bug.caught} of ${changed}`));
+    const { planted, caught, missed, declared } = plugins[id], bug = bugs[id], bar = (share, name) => h('i', { class: name, style: { flex: share } });
+    return h('li', {}, h('a', { href: `#${id}` }, SHORT[id]), h('div', { class: 'bar', role: 'img', 'aria-label': `${caught} of ${planted} caught, ${missed} missed, ${declared} in fields it says it cannot check` }, bar(caught, 'caught'), bar(missed, 'missed'), bar(declared, 'declared')), h('span', {}, `${caught} of ${planted}`), h('span', {}, bug ? `${bug.caught} of ${bug.changed}` : 'Not tested'));
   }));
 }
 

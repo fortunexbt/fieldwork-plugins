@@ -46,10 +46,10 @@
         <div class="score" id="how">
           <div>
             <h2>I planted <!--planted--> wrong answers to see what gets through.</h2>
-            <p>Each checker is a separate JavaScript program that ships beside its Python tool and works a different way: it counts where the tool sorts, and measures triangles from their sides where the tool uses cross products. A checker is only worth having if it notices a mistake, so I changed one value at a time in real answers, then broke the tools themselves, and counted.</p>
-            <p>Most of what gets past sits in fields the checker already lists as not checked. The rest are changes in the last printed digit of a figure it can only confirm to within a tolerance. It cannot tell you that you asked the wrong question.</p>
+            <p>Each checker is a JavaScript program that ships beside its Python tool and works a different way. It counts where the tool sorts, and measures triangles from their sides where the tool uses cross products. To see what the checkers notice, I changed one value at a time in real answers. For three tools I also put small bugs in the tool itself and let it answer.</p>
+            <p>They caught 4,530. Another 750 were in fields the checkers list as not checked, and 101 got through. Quoting an answer is a weaker test: of 90 sentences with one wrong number, 62 were caught, because the wrong number often appears elsewhere in the same answer. I counted on 23 December and have tightened five checkers since, without counting again. A checker can't tell you that you asked the wrong question.</p>
           </div>
-          <div class="table"><p class="head"><span>Tool</span><span class="keys"><i class="caught"></i>caught <i class="missed"></i>missed <i class="declared"></i>listed as not checked</span><span>Wrong values caught</span><span>Broken tools caught</span></p><ol id="scores"></ol></div>
+          <div class="table"><p class="head"><span>Tool</span><span class="keys"><i class="caught"></i>caught <i class="missed"></i>missed <i class="declared"></i>listed as not checked</span><span>Wrong values caught</span><span>Buggy answers caught</span></p><ol id="scores"></ol></div>
         </div>
       </section>
     </div>

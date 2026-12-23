@@ -1,71 +1,112 @@
-# Fieldwork plugins
+# Fieldwork
 
-Eight small plugins for ChatGPT and Codex. Each one is a single-file Python CLI behind a
-`SKILL.md`, so the agent runs a command you can read instead of improvising.
+Eight command-line tools for ChatGPT and Codex, and a second program that checks what they say.
 
-[![The catalog running Tablebeam on the Palmer Penguins data](docs/screenshot.webp)](https://fieldwork-plugins.vercel.app)
+An agent can run a good tool and still give you a wrong number: the tool has a bug, or the
+agent misquotes it. So every Fieldwork answer comes with a checker. It is written in another
+language, shares no code with the tool, opens your file itself and works the values out again.
+Hand it the sentence your agent wrote and it also says which numbers in that sentence are not in
+the answer.
 
-## Try it
+[![The open case on the front page, with a sentence from Frame Lab being checked](docs/case.webp)](https://fieldwork-plugins.vercel.app)
 
-Open **https://fieldwork-plugins.vercel.app** and press a key. The page runs that plugin's
-own script in Pyodide on public data. Install one in Codex with these two commands.
+**[Try it on your own file](https://fieldwork-plugins.vercel.app).** The page runs the tools and
+the checkers in your browser and uploads nothing.
+
+## Install
 
 ```sh
 codex plugin marketplace add fortunexbt/fieldwork-plugins
 codex plugin add tablebeam@fieldwork
 ```
 
-## The plugins
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| [Frame Lab](plugins/frame-lab) | Measures frame times: the true 1% lows, the stutters, and whether two runs really differ | |
+| [Fit to Upload](plugins/fit-to-upload) | Fits a video under an upload limit, and finds the size that looks best there | FFmpeg |
+| [Tablebeam](plugins/tablebeam) | Answers questions about a CSV with exact decimals and shows the rows it used | |
+| [ShipProof](plugins/shipproof) | Compares the file a URL serves with the one you built, byte for byte | |
+| [Safe Tidy](plugins/safe-tidy) | Finds copies and sorts a folder, with a receipt that undoes it. It never deletes | |
+| [CAD Rescue](plugins/cad-rescue) | Repairs damaged DXF drawings and lists every line it changed | ezdxf |
+| [CI Spend Check](plugins/ci-spend-check) | Finds the GitHub Actions failures you paid for more than once | |
+| [Asset Check](plugins/asset-check) | Weighs a glTF model and shows where its triangles go | |
 
-- [Minecraft Performance Lab](plugins/frame-lab) compares frame captures and reports frame-time tails and 1% lows.
-- [Fit to Upload](plugins/fit-to-upload) encodes a video to fit a size cap with FFmpeg and verifies the result.
-- [Tablebeam](plugins/tablebeam) answers CSV questions with exact decimal arithmetic and shows the source rows.
-- [ShipProof](plugins/shipproof) checks a live URL against the assets you meant to ship.
-- [Safe Tidy](plugins/safe-tidy) finds duplicate files and plans a reorganisation you can undo. It doesn't delete anything.
-- [CAD Rescue](plugins/cad-rescue) previews DXF, SVG and (with LibreDWG) DWG drawings and recovers a validated DXF copy.
-- [CI Spend Check](plugins/ci-spend-check) ranks GitHub Actions workflows by repeated failures and duration.
-- [Asset Check](plugins/asset-check) checks glTF and GLB exports against triangle and byte budgets.
+They need Python 3.11. The checkers need Node 20.
 
-## Run locally
+## Check an answer
 
-Python 3.11 or later. Fit to Upload and its tests need `ffmpeg`, the CAD preview tests use
-`rsvg-convert`, and the ShipProof demo needs network access.
+```sh
+$ python tablebeam.py query penguins.csv --spec query.json --json --explain > answer.json
+$ node check.mjs answer.json --says "342 of 344 rows matched."
+```
+
+Add `--in FOLDER` if the files are not in the current folder and `--json` for a report a program
+can read. The exit code is 0 if everything it checked holds, 3 if something is wrong and 1 if it
+could not check.
+
+The tools share one contract. `--json` prints one envelope, `--schema` prints its JSON Schema,
+and `--explain` adds the main claims with the place in the data each comes from. Exit codes are
+0 for fine, 3 for finished but needs a decision, 1 for could not finish and 2 for wrong arguments.
+
+## How good are the checkers?
+
+I tested them by planting mistakes, in two ways.
+
+**Wrong values.** `scripts/score_checkers.mjs` changes one value at a time in the recorded
+answers: the last digit, one percent, the sign, a dropped row. Of 5,381 wrong values the
+checkers caught 4,530. 750 were in fields they list as not checked, and 101 got through.
+
+**Broken tools.** `scripts/plant_bugs.py` puts one small bug in a copy of a tool, on a line the
+demo runs, and lets it answer. Three tools have been tested this way. Of 263 planted
+bugs, 93 changed the answer, and the checkers caught 86 of those 93.
+
+| Checker | Wrong values caught | Got through | Listed as not checked | Buggy answers caught |
+| --- | ---: | ---: | ---: | ---: |
+| Frame Lab | 966 of 993 | 24 | 3 | not tested |
+| Fit to Upload | 256 of 411 | 25 | 130 | not tested |
+| Tablebeam | 635 of 643 | 1 | 7 | 20 of 21 |
+| ShipProof | 287 of 490 | 26 | 177 | not tested |
+| Safe Tidy | 526 of 635 | 4 | 105 | not tested |
+| CAD Rescue | 257 of 333 | 1 | 75 | not tested |
+| CI Spend Check | 921 of 940 | 1 | 18 | 56 of 61 |
+| Asset Check | 682 of 936 | 19 | 235 | 10 of 11 |
+
+I counted on 23 December 2026. I tightened the Tablebeam, ShipProof, Fit to Upload, Asset
+Check and CI Spend Check checkers afterwards and have not counted those again.
+
+What gets past them:
+
+- Fields a checker cannot work out a second way. It lists these every time as not checked.
+  Fit to Upload's picture-quality scores are the main ones.
+- The last printed digit of a few figures that can only be confirmed to within a tolerance.
+- A misquoted number that happens to appear elsewhere in the same answer. The checker then
+  accepts the sentence and names the wrong source. Of 90 sentences
+  with one number changed, 62 were caught.
+- A wrong question. If the agent filters on the wrong column, both programs answer that question
+  correctly.
+
+The counts are in [`site/recorded/scores.json`](site/recorded/scores.json). Both scripts print
+every miss.
+
+## Work on it
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt -r plugins/cad-rescue/skills/cad-rescue/requirements.txt
-python -m unittest discover -s tests
-python scripts/run_demos.py     # each site demo, against the real tool
-python scripts/build_site.py    # the site, into .artifacts/site
+python -m unittest discover -s tests         # includes every tool run the way an agent runs it
+node scripts/score_checkers.mjs --check      # every recorded answer still holds
+python scripts/build_site.py                 # the site, into .artifacts/site
+python -m http.server 8080 -d .artifacts/site
 ```
 
-## What is simulated
+The answers you see first on the site were recorded with `scripts/record_demos.py`, and the page
+says so until its own run replaces them. In the browser the tools run unmodified in Pyodide with
+three stand-ins from `site/run/`: hard links on an in-memory disk, HTTP through the browser, and
+FFmpeg compiled to WebAssembly.
 
-The tools run unmodified, with three substitutions in `site/run/`. The browser has no hard
-links, so Safe Tidy's demo stops at the plan. ShipProof's request goes through
-`XMLHttpRequest`, and the fetch and hash are real. Fit to Upload replays FFmpeg output
-recorded from the committed clip and computes the byte budget live.
+Vercel builds the site from `main`. The samples and their licences are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Each command prints JSON and refuses to overwrite a file. CI runs the tests on Python 3.11
-and 3.13 and fails if a value the site shows is missing from the tool's real result.
+## Licence
 
-## Demo inputs
-
-| Plugin | Input | Source and licence |
-| --- | --- | --- |
-| Minecraft Performance Lab | Capture `mmc-r12-112954-0`, Minecraft 26.3 | [minecraft-apple-silicon-framework](https://github.com/fortunexbt/minecraft-apple-silicon-framework), MIT. It has no `route.json`, so the tool measures it but won't rank it. |
-| Fit to Upload | 2:00 to 2:05 of Big Buck Bunny, 320x180 | (c) Blender Foundation, [CC BY 3.0](https://peach.blender.org/about/) |
-| Tablebeam | `penguins.csv`, 344 rows | [Palmer Penguins](https://github.com/allisonhorst/palmerpenguins), Horst, Hill and Gorman, CC0 |
-| ShipProof | `pyodide.mjs` from `pyodide@314.0.7` on npm and jsDelivr | [Pyodide](https://github.com/pyodide/pyodide), MPL-2.0 |
-| Safe Tidy | The 12 files of capture session `mmc-r12-112954` | Same repository as the Frame Lab capture, MIT |
-| CAD Rescue | `usa.dxf`, 59 polylines | [ezdxf examples](https://github.com/mozman/ezdxf/tree/master/examples/addons/drawing/data), MIT |
-| CI Spend Check | 51 Actions runs of [fortunexbt/barter](https://github.com/fortunexbt/barter/actions), saved 2026-10-23 | Public GitHub API data, MIT repository |
-| Asset Check | The Fox model | [Khronos glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox), model PixelMannen (CC0), rigging tomkranis (CC BY 4.0), conversion AsoboStudio and scurest (CC BY 4.0) |
-
-The budgets and the Tablebeam question are the only demo choices. Commits and font credits
-are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## License
-
-MIT, except `plugins/cad-rescue`, which is GPL-3.0-only. Submission to OpenAI's plugin
-directory is waiting on developer identity verification.
+MIT, except `plugins/cad-rescue`, which is GPL-3.0-only.
