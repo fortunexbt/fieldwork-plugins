@@ -1,5 +1,5 @@
 import { JOBS, SHORT } from './case.js';
-import { catalog, check, execute, plugin, recording, sameAnswer } from './engine.js';
+import { catalog, check, differences, execute, plugin, recording } from './engine.js';
 import { copy, count, h, plural, save, size } from './lib.js';
 import { statement, verdictText } from './statement.js';
 
@@ -43,7 +43,7 @@ export async function openBench(host, id) {
     if (text) { state.textContent = text; state.dataset.busy = ''; return; }
     delete state.dataset.busy;
     if (run.own) state.textContent = `Your file, run in this page in ${run.seconds} s. Nothing was uploaded.`;
-    else if (run.live) state.textContent = `Run in this page in ${run.seconds} s${agrees === null ? '' : agrees ? ', with the same answer as the recording' : '. Some values differ from the recording'}.`;
+    else if (run.live) state.textContent = `Run in this page in ${run.seconds} s${agrees === null ? '' : agrees.length ? `. Against the recording, ${plural(agrees.length, 'field')} changed: ${agrees.slice(0, 3).join(', ')}${agrees.length > 3 ? ' and more' : ''}` : ', with the same answer as the recording'}.`;
     else state.textContent = `Recorded on ${new Date(run.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} with ${run.using}.`;
   }
   let agrees = null;
@@ -82,8 +82,8 @@ export async function openBench(host, id) {
       if (mine !== round || closed) return;
       if (!lines.some((line) => line.fields.some((field) => field.value !== field.original))) report(truth);
       const shownFirst = truth.claims.slice(0, 200);
-      tests.replaceChildren(h('details', {}, h('summary', {}, `${plural(truth.claims.length, 'test')} it made`), h('ul', {}, shownFirst.map((claim) => h('li', { class: claim.verdict }, h('span', {}, claim.says), h('small', {}, claim.how))))),
-        truth.not_checked.length > 0 && h('details', {}, h('summary', {}, `${plural(truth.not_checked.length, 'field')} it cannot check`), h('p', {}, 'These are labels, or numbers it has no second way to work out. A wrong value here would get past it.'), h('p', { class: 'fields' }, truth.not_checked.map((field) => h('code', {}, field)))));
+      tests.replaceChildren(...[h('details', {}, h('summary', {}, `${plural(truth.claims.length, 'test')} it made`), h('ul', {}, shownFirst.map((claim) => h('li', { class: claim.verdict }, h('span', {}, claim.says), h('small', {}, claim.how))))),
+        truth.not_checked.length > 0 && h('details', {}, h('summary', {}, `${plural(truth.not_checked.length, 'field')} it cannot check`), h('p', {}, 'These are labels, or numbers it has no second way to work out. A wrong value here would get past it.'), h('p', { class: 'fields' }, truth.not_checked.map((field) => h('code', {}, field))))].filter(Boolean));
     } catch (error) { word.textContent = 'Not checked'; why.textContent = error.message; verdict.dataset.verdict = 'not_checked'; }
   }
 
@@ -115,13 +115,13 @@ export async function openBench(host, id) {
       const fresh = await execute(id, steps, files, { folder: `run${session += 1}`, own, onText: (text) => { if (!closed) describe(text); } });
       const failed = [...fresh.values()].find((run) => !run.result || run.result.status === 'error'), worked = [...fresh.entries()].filter(([, run]) => run.result && run.result.status !== 'error');
       if (!worked.length || (failed && !own)) { describe(failed?.result?.summary ?? 'The tool stopped without an answer.'); delete state.dataset.busy; return; }
-      agrees = own || keep ? null : worked.every(([name, run]) => saved.has(name) && sameAnswer(run.result.data, saved.get(name).result.data));
+      agrees = own || keep ? null : [...new Set(worked.flatMap(([name, run]) => differences(run.result.data, saved.get(name)?.result.data ?? null)))];
       runs = keep ? new Map([...runs, ...worked]) : new Map(worked);
       for (const [name, run] of runs) if (!Object.keys(run.pictures).length && saved.has(name) && !own) run.pictures = saved.get(name).pictures;
       ran.set(id, runs);
       if (closed) return;
       if (keep || !runs.has(shown)) shown = worked[0][0];
-      if (agrees && !keep) { opinion(); paper(); describe(); } else await mount();
+      if (agrees?.length === 0) { paper(); describe(); } else await mount();
     } catch (error) { if (!closed) { describe(`${error.message}. The recorded answer is still here.`); delete state.dataset.busy; } } finally { busy = false; second.removeAttribute('data-busy'); }
   }
 

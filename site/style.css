@@ -57,6 +57,7 @@ code, pre { font-family: var(--mono); font-size: 0.86em; }
 
 /* A number that can be changed */
 .number { min-width: 1.1ch; margin: 0 -0.02em; padding: 0 0.06em; border: 0; border-bottom: 0.09em dotted currentColor; border-radius: 0; background: none; font: inherit; font-variant-numeric: tabular-nums; letter-spacing: inherit; text-align: center; cursor: ew-resize; touch-action: pan-y; box-sizing: content-box; }
+.signed { white-space: nowrap; }
 .number:hover { background: #ffffff1f; }
 .number:focus { outline: 0; border-bottom-style: solid; border-bottom-color: var(--orange); }
 .number.changed { color: #ff9d8f; border-bottom: 0.09em solid #ff6d5a; }

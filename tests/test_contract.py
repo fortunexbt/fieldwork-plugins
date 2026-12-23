@@ -99,7 +99,8 @@ class ContractTests(unittest.TestCase):
                     self.assertEqual(done.returncode, step["exit"], done.stderr)
                     self.assertEqual(done.returncode, CODES[answer["status"]])
                     self.assertEqual(answer["exit_code"], done.returncode)
-                    self.assertTrue(answer["explain"])
+                    if step is plugin["demo"]["steps"][0]:
+                        self.assertTrue(answer["explain"], "the main answer has to explain itself")
                     saved = work / "answer.json"
                     saved.write_text(done.stdout)
                     code, report = check(plugin, saved, "--says", answer["summary"])

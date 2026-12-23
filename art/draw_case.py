@@ -21,7 +21,7 @@ ROOT = HERE.parent
 SHAPES = json.loads((HERE / "pockets.json").read_text())
 PIXELS, LIP = 3.2, 10
 LABELS = {
-    "wide": {"frame-lab": (-322, -42), "fit-to-upload": (-128, 43), "tablebeam": (-272, -146), "safe-tidy": (92, 22), "cad-rescue": (50, -137), "ci-spend-check": (276, -1), "shipproof": (262, -147), "asset-check": (366, 114)},
+    "wide": {"frame-lab": (-322, -42), "fit-to-upload": (-128, 43), "tablebeam": (-272, -146), "safe-tidy": (92, 22), "cad-rescue": (50, -137), "ci-spend-check": (276, -1), "shipproof": (262, -147), "asset-check": (366, 123)},
     "tall": {"frame-lab": (-113, 119), "ci-spend-check": (58, 150), "asset-check": (156, 60), "tablebeam": (-124, -111), "safe-tidy": (24, -1), "shipproof": (128, -139), "cad-rescue": (-60, -199), "fit-to-upload": (-20, -307)},
 }
 # Colour and finish: how strongly the light and dark sides show.
@@ -119,7 +119,7 @@ class Kit:
         dx, dy = math.cos(angle), math.sin(angle)
         place = lambda along_axis, off: (x + dx * along_axis - dy * off, y + dy * along_axis + dx * off)
         ring = [place(p, r) for p, r in profile] + [place(p, -r) for p, r in reversed(profile)]
-        reach, lx = max(r for _, r in profile), 0
+        reach = max(r for _, r in profile)
         side = 1 if (-dy * self.light()[0] + dx * self.light()[1]) >= 0 else -1
         start, end = place(0, reach * side), place(0, -reach * side)
         dark, pale = mix(color, "#0a1118" if finish != "wood" else "#4a240b", 0.62), mix(color, "#ffffff", {"metal": 0.85, "gloss": 0.55, "wood": 0.35}.get(finish, 0.2))
@@ -166,7 +166,7 @@ class Kit:
         self.defs.append(f'<radialGradient id="{key}"><stop offset="0" stop-color="#dff0fa" stop-opacity="0.05"/><stop offset="0.72" stop-color="#cfe6f4" stop-opacity="0.12"/><stop offset="0.93" stop-color="#46708f" stop-opacity="0.35"/><stop offset="1" stop-color="#0d2233" stop-opacity="0.6"/></radialGradient>')
         a, b = (math.degrees(math.atan2(ly, lx)) + shift for shift in (-34, 30))
         glint = arc(x, y, r * 0.86, a, b) + arc(x + lx * -3.2, y + ly * -3.2, r * 0.82, b, a)
-        self.add(z, f'<circle cx="{x}" cy="{-y}" r="{r}" fill="url(#{key})"/><path d="{path(glint)}" fill="#fff" opacity="0.75" filter="url(#fine)"/>')
+        self.add(z, f'<circle cx="{x}" cy="{-y}" r="{r}" fill="url(#{key})"/><path d="{path(glint)}" fill="#fff" opacity="0.5" filter="url(#fine)"/>')
 
     def print(self, rows, at, size, z):
         """A small table: the first column ranged left, the others right."""

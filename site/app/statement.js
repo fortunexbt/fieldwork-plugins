@@ -1,7 +1,7 @@
 import { check, trace } from './engine.js';
 import { at, h, put } from './lib.js';
 
-const NUMBER = /(?<![\w.(])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\w)|(?<![\w.(])\d+(?:\.\d+)?(?![\w)])/g;
+const NUMBER = /(?<![\w.(]|[a-z]-)\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\w)|(?<![\w.(]|[a-z]-)\d+(?:\.\d+)?(?![\w)]|\.\w)/g;
 const fixed = (text, match) => /(?:slowest|"|version|run) $|"$/i.test(text.slice(0, match.index)) && /^%/.test(text.slice(match.index + match[0].length));
 
 // A sentence from an answer in which every number can be changed. A changed number goes
@@ -15,7 +15,8 @@ export function statement(id, run, sentence, { onReport, only, big = false } = {
     const field = numberField(match[0], () => judge());
     field.index = match.index;
     fields.push(field);
-    node.append(sentence.slice(last, match.index), field.node);
+    const minus = Number(sentence[match.index - 1] === '-');
+    node.append(sentence.slice(last, match.index - minus), minus ? h('span', { class: 'signed' }, '-', field.node) : field.node);
     last = match.index + match[0].length;
   }
   node.append(sentence.slice(last));
@@ -56,7 +57,7 @@ export function numberField(original, onChange) {
     set(value) { input.value = value; fit(); },
     nudge(amount) { const now = Number(input.value.replace(/,/g, '')); field.set(show(Math.max(0, (Number.isFinite(now) ? now : 0) + amount * step))); onChange(); },
   };
-  const fit = () => { input.style.width = `${Math.max(1, input.value.length) - 0.42 * (input.value.match(/[.,]/g) ?? []).length + 0.35}ch`; input.classList.toggle('changed', input.value !== original); };
+  const fit = () => { input.style.width = `${0.1 + 0.89 * Math.max(1, input.value.replace(/[.,]/g, '').length) + 0.4 * (input.value.match(/[.,]/g) ?? []).length}ch`; input.classList.toggle('changed', input.value !== original); };
   input.addEventListener('input', () => { input.value = input.value.replace(/[^\d.,]/g, ''); fit(); onChange(); });
   input.addEventListener('blur', () => { if (!/\d/.test(input.value)) { field.set(original); onChange(); } });
   input.addEventListener('keydown', (event) => {

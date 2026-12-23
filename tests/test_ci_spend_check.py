@@ -29,7 +29,7 @@ class CIEvidenceTests(unittest.TestCase):
         self.assertEqual(data["workflows"][0]["failed_runs"], 2)
         self.assertEqual(data["workflows"][0]["failed_elapsed_minutes"], 20)
         self.assertIsNone(data["billed_cost"])
-        self.assertIn("elapsed", data["duration_basis"])
+        self.assertIn("Neither is a bill", data["duration_basis"])
 
     def test_duplicate_run_attempt_is_counted_once(self):
         row = run_fixture(1, "failure")

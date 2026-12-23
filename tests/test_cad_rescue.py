@@ -297,7 +297,7 @@ class CadRescueCliTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(envelope["status"], "ok")
-        self.assertIn("MISSING_SECTION_END", [item["code"] for item in envelope["data"]["repairs"]])
+        self.assertIn("MISSING_ENDSEC_TAG", [item["code"] for item in envelope["data"]["repairs"]])
         self.assertFalse(envelope["data"]["opened_before"])
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), source_hash)
         repaired = ezdxf.readfile(output)

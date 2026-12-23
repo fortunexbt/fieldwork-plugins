@@ -96,7 +96,7 @@ pip install -r requirements-dev.txt -r plugins/cad-rescue/skills/cad-rescue/requ
 python -m unittest discover -s tests         # includes every tool run the way an agent runs it
 node scripts/score_checkers.mjs --check      # every recorded answer still holds
 python scripts/build_site.py                 # the site, into .artifacts/site
-python -m http.server 8080 -d .artifacts/site
+node tests/browser.mjs chromium phone        # drives it; needs `npm install --no-save playwright`
 ```
 
 The answers you see first on the site were recorded with `scripts/record_demos.py`, and the page

@@ -68,9 +68,8 @@ export const trace = (id, result, sentence) => checks({ type: 'trace', plugin: i
 
 // Leaves that change on every run and say nothing about the file.
 const passing = /(^|\.)(created_at_utc|root|receipt|input|output|source_file|path|file_id|plan_sha256|date|age|age_seconds|may_stay_cached_seconds|x-cache|x-served-by|content-length)(\.|\[|$)/;
-export function sameAnswer(a, b, path = '') {
-  if (passing.test(path)) return true;
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b;
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].every((key) => passing.test(`${path}.${key}`) || sameAnswer(a[key], b[key], `${path}.${key}`));
+export function differences(a, b, path = '') {
+  if (passing.test(path)) return [];
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b ? [] : [path.replace(/^\./, '').replace(/\.\d+(?=\.|$)/g, '')];
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((key) => differences(a[key], b[key], `${path}.${key}`));
 }

@@ -78,8 +78,8 @@ second program. Judge a change by whether a wrong answer is still caught.
   `python scripts/record_demos.py --plugin <id>`; CI refuses a recording from another version.
 - `site/app/` is the page: `case.js` the front, `bench.js` one tool, `views/<id>.js` its picture,
   `statement.js` the numbers a visitor can change. `site/run/` holds the two workers.
-- `art/pockets.py` lays out the case, `art/render_case.py` renders it in Blender, `art/pack.py`
-  makes the images and `site/app/layout.js`.
+- `art/pockets.py` lays out the case and `art/draw_case.py` draws it from the same outlines. It
+  writes the images and `site/app/layout.js`.
 
 ## Rules for the tools and checkers
 
@@ -103,7 +103,8 @@ second program. Judge a change by whether a wrong answer is still caught.
   shows only where a tool has been lifted, and green and red used only for holds and broken.
   National Park for everything except commands, which use Red Hat Mono. The faces of the
   instruments show real recorded values.
-- Check both layouts, 1440 by 900 and 390 by 844, in Chromium and WebKit.
+- `tests/browser.mjs` drives the built site at 1440 by 900 and 390 by 844 in Chromium and WebKit.
+  CI runs it and keeps the screenshots. Look at them.
 
 ## Samples
 

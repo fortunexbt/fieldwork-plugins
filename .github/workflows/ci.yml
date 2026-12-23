@@ -53,3 +53,30 @@ jobs:
           python scripts/smoke_archives.py
           python scripts/build_site.py
           git diff --check
+  browser:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+        size: [desktop, phone]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: python scripts/build_site.py
+      - run: npm install --no-save playwright@1.64.1 && npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Drive the site
+        run: node tests/browser.mjs ${{ matrix.engine }} ${{ matrix.size }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screens-${{ matrix.engine }}-${{ matrix.size }}
+          path: .artifacts/screens
+          include-hidden-files: true

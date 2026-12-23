@@ -63,7 +63,7 @@ It bundles two typefaces under the SIL Open Font License 1.1, as the variable La
 their projects publish: [National Park](https://github.com/benhoepner/National-Park) by
 Andrea Herstowski, Ben Hoepner and Jeremy Shellhorn, and
 [Red Hat Mono](https://github.com/RedHatOfficial/RedHatFont) by MCKL for Red Hat. The
-instruments in the case are original, modelled and rendered by `art/render_case.py`.
+instruments in the case are original, drawn by `art/draw_case.py`.
 
 At run time the page loads [Pyodide](https://pyodide.org) (MPL-2.0) and, when Fit to Upload is
 run there, [`@ffmpeg/core` 0.12.10](https://github.com/ffmpegwasm/ffmpeg.wasm), a build of

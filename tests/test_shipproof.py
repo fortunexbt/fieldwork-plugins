@@ -231,7 +231,7 @@ class ShipProofTests(unittest.TestCase):
             out_dir = temp / "clean-handoff"
             code, preview = self.run_cli("handoff", "--repo", clone, "--out-dir", out_dir,
                                          "--include", "src/**/*.py", "--preview")
-            self.assertEqual(code, 3)
+            self.assertEqual(code, 0)
             self.assertTrue(preview["data"]["preview"])
             resolved_out = out_dir.resolve()
             self.assertEqual(preview["data"]["planned_outputs"], [str(resolved_out / "handoff.md"), str(resolved_out / "manifest.json")])

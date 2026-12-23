@@ -178,7 +178,7 @@ class FitToUploadCharacterizationTests(unittest.TestCase):
             cap = source.stat().st_size - 1
             broken = root / "bin"
             broken.mkdir()
-            (broken / "ffmpeg").write_text("#!/bin/sh\necho 'ffmpeg: disk is full' >&2\nexit 1\n")
+            (broken / "ffmpeg").write_text("#!/bin/sh\nfor word; do [ \"$word\" = -h ] && echo 'Encoder libx264' && exit 0; done\necho 'ffmpeg: disk is full' >&2\nexit 1\n")
             (broken / "ffmpeg").chmod(0o755)
             with unittest.mock.patch.dict(os.environ, {"PATH": f"{broken}{os.pathsep}{os.environ['PATH']}"}):
                 completed = self._run_cli("encode", "--input", str(source), "--output", str(output), "--max-bytes", str(cap))
