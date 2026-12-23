@@ -18,9 +18,9 @@ python3 scripts/asset_check.py inspect \
   --receipt "/path/to/review/scene-receipt.json"
 ```
 
-Both output paths must be new files. The original export is left untouched. The command also prints the same JSON receipt to stdout.
+Both output paths must be new files. The original export is left untouched. With `--json` the command prints the same receipt to stdout.
 
-Supply only limits you chose for the destination. The triangle limit compares against the selected default scene after counting reachable mesh nodes and `EXT_mesh_gpu_instancing` multiplicity. The byte limit compares the source file plus each unique local external resource file. Without a limit the result says `not_set`; when a measure cannot be established it says `unknown`. An over-budget inspection completes with `status: needs_attention` and exit code 0. Malformed input or an output error returns an error envelope and exit code 1; invalid command arguments exit 2.
+Supply only limits you chose for the destination. The triangle limit compares against the selected default scene after counting reachable mesh nodes and `EXT_mesh_gpu_instancing` multiplicity. The byte limit compares the source file plus each unique local external resource file. Without a limit the result says `not_set`; when a measure cannot be established it says `unknown`. An over-budget inspection finishes with `status: needs_attention` and exit code 3.
 
 The receipt reports mesh and primitive counts, declared accessor counts, material texture slots, required extensions, referenced image/buffer sizes, missing resources, and each primitive's drawable topology. `TRIANGLE_STRIP` and `TRIANGLE_FAN` candidates are counted separately from `TRIANGLES`; points and line modes are reported as points or line segments. Node matrices and TRS change placement or scale, not vertex cardinality. Reused meshes and GPU instances multiply scene totals.
 
@@ -35,3 +35,33 @@ From the suite repository root:
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_asset_check*.py' -v
 ```
+
+<!-- answers: written by scripts/sync_contract.py -->
+## Read the answer, then check it
+
+Add `--json` to print one JSON envelope on stdout. Without it the command prints a
+short report. `--explain` adds the main claims, each with the place in `data` it comes
+from and why it holds. `--schema` prints the JSON Schema of the envelope.
+
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `ok` | Finished, nothing to decide. |
+| 3 | `needs_attention` | Finished, and something needs a decision. This is not a crash: read `summary` and `warnings`. |
+| 1 | `error` | Could not finish. |
+| 2 | `error` | The arguments were wrong. |
+
+Before reporting a number, save the answer and let the second program read it. It is
+written in another language, shares no code with the tool, and works the values out
+again from the same file. Put the sentence you are about to send after `--says`: every
+number in it has to be a number in the checked answer.
+
+```sh
+python3 scripts/asset_check.py inspect --input scene.glb --json --explain > answer.json
+node scripts/check.mjs answer.json --says "The scene draws 576 triangles."
+```
+
+Exit 0 means every checked value holds, 3 means something is wrong, and 1 means it
+could not check. After a 3, report what it found instead of the number. It also lists
+the fields it cannot check; do not call those verified. It needs Node 20 or later. If
+Node is missing, say the answer was not checked. It covers `inspect`, except files with compressed geometry.
+<!-- end answers -->

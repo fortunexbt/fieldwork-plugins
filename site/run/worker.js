@@ -1,110 +1,124 @@
-// Runs the plugin command-line tools in Pyodide, off the main thread.
+// Runs the plugin command-line tools in Pyodide, off the main thread. Files the page
+// hands over go into this worker's memory and nowhere else.
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs';
 
 const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/';
+const FFMPEG = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/';
 const BASE = new URL('../', self.location.href);
 
-let pyodide;
-let booting;
-let runCounter = 0;
-const installed = new Set();
+let booting, media;
+const tools = new Map();
+const say = (id, text) => self.postMessage({ id, type: 'progress', text });
 
-function post(id, type, payload) {
-  self.postMessage({ id, type, ...payload });
-}
-
-async function boot(id) {
-  if (pyodide) return pyodide;
-  if (!booting) {
-    booting = (async () => {
-      post(id, 'progress', { stage: 'python', detail: 'Downloading CPython 3.14 for WebAssembly' });
-      const runtime = await loadPyodide({ indexURL: PYODIDE });
-      const harness = await (await fetch(new URL('run/harness.py', BASE))).text();
-      runtime.runPython(harness);
-      runtime.globals.get('install_link_fallback')();
-      runtime.FS.mkdirTree('/work');
-      pyodide = runtime;
-      return runtime;
-    })();
-  }
+function boot(id) {
+  booting ??= (async () => {
+    say(id, 'Loading Python');
+    const runtime = await loadPyodide({ indexURL: PYODIDE });
+    const { FS } = runtime;
+    // Two names for one file, which is all a hard link is.
+    self.shareFile = (from, to) => {
+      const source = FS.lookupPath(from).node, target = FS.lookupPath(to).node;
+      target.contents = source.contents;
+      target.usedBytes = source.usedBytes;
+      target.mode = source.mode;
+      target.id = source.id;
+      for (const time of ['atime', 'mtime', 'ctime']) if (time in source) target[time] = source[time];
+    };
+    self.runMedia = (program, args, folder) => runMedia(FS, program, JSON.parse(args), folder);
+    runtime.runPython(await (await fetch(new URL('run/harness.py', BASE))).text());
+    return runtime;
+  })();
   return booting;
 }
 
-async function bytesOf(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not load ${url} (${response.status})`);
-  return new Uint8Array(await response.arrayBuffer());
+async function loadMedia(id) {
+  if (media) return;
+  say(id, 'Loading FFmpeg, 32 MB');
+  const { default: create } = await import(`${FFMPEG}ffmpeg-core.js`);
+  const core = await create({ mainScriptUrlOrBlob: `${FFMPEG}ffmpeg-core.js#${btoa(JSON.stringify({ wasmURL: `${FFMPEG}ffmpeg-core.wasm`, workerURL: '' }))}` });
+  media = { core, sent: new Map() };
 }
 
-async function installTool(id) {
-  if (installed.has(id)) return;
-  const source = await (await fetch(new URL(`cli/${id}.py`, BASE))).text();
-  pyodide.globals.get('install')(id, source);
-  installed.add(id);
+function walk(FS, folder, out = []) {
+  for (const name of FS.readdir(folder)) {
+    if (name === '.' || name === '..') continue;
+    const path = `${folder}/${name}`, { mode } = FS.stat(path);
+    if (FS.isDir(mode)) walk(FS, path, out); else if (FS.isFile(mode)) out.push(path);
+  }
+  return out;
+}
+const stamp = (FS, path) => { const { size, mtime } = FS.stat(path); return `${size} ${+mtime}`; };
+
+// FFmpeg has its own memory, so the working folder is copied across before a run and
+// whatever changed is copied back after it.
+function runMedia(FS, program, args, folder) {
+  const { core, sent } = media, lines = { stdout: [], stderr: [] };
+  const roots = [folder, '/tmp'].filter((path) => FS.analyzePath(path).exists);
+  const make = (target, path) => { let at = ''; for (const part of path.split('/').slice(1, -1)) { at += `/${part}`; if (!target.analyzePath(at).exists) target.mkdir(at); } };
+  for (const path of roots.flatMap((root) => walk(FS, root))) {
+    const now = stamp(FS, path);
+    if (sent.get(path) === now) continue;
+    make(core.FS, path);
+    core.FS.writeFile(path, FS.readFile(path));
+    sent.set(path, now);
+  }
+  const folders = (root) => { for (const name of FS.readdir(root)) if (name !== '.' && name !== '..' && FS.isDir(FS.stat(`${root}/${name}`).mode)) { make(core.FS, `${root}/${name}/x`); folders(`${root}/${name}`); } };
+  for (const root of roots) { make(core.FS, `${root}/x`); folders(root); }
+  core.FS.chdir(folder);
+  const before = new Map(roots.flatMap((root) => walk(core.FS, root)).map((path) => [path, stamp(core.FS, path)]));
+  core.setLogger(({ type, message }) => (type === 'stdout' ? lines.stdout : lines.stderr).push(message));
+  core.setTimeout(-1);
+  let code;
+  try { code = program === 'ffprobe' ? core.ffprobe(...args) : core.exec(...args); } catch (error) { lines.stderr.push(String(error)); code = 1; }
+  code = core.ret ?? code;
+  core.reset();
+  for (const path of roots.flatMap((root) => walk(core.FS, root))) {
+    if (before.get(path) === stamp(core.FS, path)) continue;
+    make(FS, path);
+    FS.writeFile(path, core.FS.readFile(path));
+    sent.set(path, stamp(FS, path));
+  }
+  return JSON.stringify({ code, out: lines.stdout.join('\n'), err: `${lines.stderr.join('\n')}\n` });
 }
 
-async function execute(id, plugin, demo) {
-  const runtime = await boot(id);
-  const requires = demo.requires || [];
+async function run({ id, plugin, steps, files, folder, requires = [], needs }) {
+  const runtime = await boot(id), { FS } = runtime;
   if (requires.length) {
-    post(id, 'progress', { stage: 'package', detail: `Installing ${requires.join(', ')}` });
+    say(id, `Loading ${requires.join(', ')}`);
     await runtime.loadPackage('micropip');
-    const micropip = runtime.pyimport('micropip');
-    await micropip.install(runtime.toPy(requires));
+    await runtime.pyimport('micropip').install(runtime.toPy(requires));
   }
-
-  post(id, 'progress', { stage: 'inputs', detail: 'Writing the sample inputs' });
-  const directory = `/work/run${++runCounter}`;
-  runtime.FS.mkdirTree(directory);
-  runtime.FS.chdir(directory);
-  const writeBytes = runtime.globals.get('write_bytes');
-  for (const input of demo.inputs || []) {
-    writeBytes(input.path, await bytesOf(new URL(`samples/${plugin}/${input.path}`, BASE)));
+  if (needs === 'ffmpeg') await loadMedia(id);
+  runtime.globals.get('prepare')(needs === 'ffmpeg');
+  if (!tools.has(plugin)) {
+    const source = await (await fetch(new URL(`cli/${plugin}.py`, BASE))).text();
+    runtime.globals.get('install')(plugin, source);
+    tools.set(plugin, source);
   }
-
-  let recordings = '{}';
-  if (demo.recorded_binaries) {
-    recordings = await (await fetch(new URL(`samples/${plugin}/recorded-binaries.json`, BASE))).text();
+  const work = `/work/${folder}`;
+  FS.mkdirTree(work);
+  for (const [path, bytes] of Object.entries(files ?? {})) {
+    FS.mkdirTree(`${work}/${path}`.replace(/\/[^/]*$/, ''));
+    FS.writeFile(`${work}/${path}`, bytes);
   }
-  runtime.globals.get('prepare')(recordings, demo.sandbox === 'network');
-  await installTool(plugin);
-
-  post(id, 'progress', { stage: 'running', detail: 'Running the tool' });
-  let index = 0;
-  for (const step of demo.steps) {
-    const outcome = JSON.parse(runtime.globals.get('run')(plugin, JSON.stringify(step.argv)));
-    let payload = null;
-    try { payload = JSON.parse(outcome.stdout); } catch { payload = null; }
-    const files = {};
-    for (const item of [...(step.downloads || []), ...(step.image ? [step.image] : [])]) {
-      try {
-        files[item.path] = runtime.FS.readFile(item.path);
-      } catch {
-        files[item.path] = null;
-      }
-    }
-    post(id, 'step', { index, argv: step.argv, outcome, payload, files });
-    index += 1;
+  FS.chdir(work);
+  for (const { name, argv, folders = [] } of steps) {
+    say(id, 'Running the tool');
+    folders.forEach((path) => FS.mkdirTree(`${work}/${path}`));
+    const done = JSON.parse(runtime.globals.get('run')(plugin, JSON.stringify([...argv, '--json', '--explain'])));
+    let result = null;
+    try { result = JSON.parse(done.stdout); } catch { /* The page shows what the tool printed instead. */ }
+    const after = {};
+    for (const path of walk(FS, work)) after[path.slice(work.length + 1)] = FS.readFile(path);
+    self.postMessage({ id, type: 'step', name, argv, exit: done.exit, seconds: done.seconds, result, stderr: done.stderr, files: after }, [...new Set(Object.values(after).map((bytes) => bytes.buffer))]);
   }
-  post(id, 'done', {});
+  self.postMessage({ id, type: 'done' });
 }
 
-// Runs share one interpreter, so they are handled strictly one at a time.
+// All runs share one interpreter, so they happen one at a time.
 let queue = Promise.resolve();
-
-async function handle({ id, type, plugin, demo }) {
-  try {
-    if (type === 'boot') {
-      await boot(id);
-      post(id, 'ready', {});
-    } else if (type === 'run') {
-      await execute(id, plugin, demo);
-    }
-  } catch (error) {
-    post(id, 'error', { message: String(error && error.message ? error.message : error) });
-  }
-}
-
-self.onmessage = (event) => {
-  queue = queue.then(() => handle(event.data));
+self.onmessage = ({ data }) => {
+  queue = queue.then(async () => {
+    try { if (data.type === 'boot') { await boot(data.id); self.postMessage({ id: data.id, type: 'done' }); } else await run(data); } catch (error) { self.postMessage({ id: data.id, type: 'error', message: String(error?.message ?? error) }); }
+  });
 };

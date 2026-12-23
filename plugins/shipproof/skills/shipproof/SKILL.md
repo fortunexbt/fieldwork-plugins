@@ -7,7 +7,7 @@ description: Verify selected deployed assets against local release files, or pre
 
 Use ShipProof when someone asks whether a specific release URL serves an expected local asset, or asks for a compact repository handoff. It uses Python's standard library. Repo Handoff also requires Git on `PATH`.
 
-The command is `python3 scripts/shipproof.py` from this skill directory, or the equivalent path in an installed copy. It requires Python 3.11 or newer; Repo Handoff also requires Git on `PATH`. It prints one JSON envelope to stdout. A completed check exits 0; invalid input exits 2; execution errors exit 1. A completed check can have `status: needs_attention` when a resource mismatches or cannot be verified.
+The command is `python3 scripts/shipproof.py` from this skill directory, or the equivalent path in an installed copy. It requires Python 3.11 or newer; Repo Handoff also requires Git on `PATH`. A check that finishes with a resource that mismatches or cannot be verified has `status: needs_attention` and exits 3.
 
 ## Verify a release asset
 
@@ -99,3 +99,33 @@ Result of a real run on 2026-10-23, checking that jsDelivr serves the `pyodide.m
   "warnings": []
 }
 ```
+
+<!-- answers: written by scripts/sync_contract.py -->
+## Read the answer, then check it
+
+Add `--json` to print one JSON envelope on stdout. Without it the command prints a
+short report. `--explain` adds the main claims, each with the place in `data` it comes
+from and why it holds. `--schema` prints the JSON Schema of the envelope.
+
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `ok` | Finished, nothing to decide. |
+| 3 | `needs_attention` | Finished, and something needs a decision. This is not a crash: read `summary` and `warnings`. |
+| 1 | `error` | Could not finish. |
+| 2 | `error` | The arguments were wrong. |
+
+Before reporting a number, save the answer and let the second program read it. It is
+written in another language, shares no code with the tool, and works the values out
+again from the same file. Put the sentence you are about to send after `--says`: every
+number in it has to be a number in the checked answer.
+
+```sh
+python3 scripts/shipproof.py verify --url https://example.com/app.js --asset dist/app.js --json --explain > answer.json
+node scripts/check.mjs answer.json --says "All 17,931 bytes are live."
+```
+
+Exit 0 means every checked value holds, 3 means something is wrong, and 1 means it
+could not check. After a 3, report what it found instead of the number. It also lists
+the fields it cannot check; do not call those verified. It needs Node 20 or later. If
+Node is missing, say the answer was not checked. It covers `verify`.
+<!-- end answers -->

@@ -310,6 +310,9 @@ export async function check(result, world, { says } = {}) {
   return report;
 }
 
+// Says which value in the answer each number of a sentence comes from.
+export const trace = (result, sentence) => new Check(result, null).trace(sentence);
+
 // Run from a terminal: node check.mjs answer.json [--in DIR] [--says TEXT] [--json]
 if (typeof process !== "undefined" && process.argv?.[1] && import.meta.url.startsWith("file:")) {
   const [{ readFile, readdir, realpath }, { basename, join, resolve }, { fileURLToPath }] = await Promise.all([import("node:fs/promises"), import("node:path"), import("node:url")]);
@@ -326,7 +329,9 @@ if (typeof process !== "undefined" && process.argv?.[1] && import.meta.url.start
     const read = async (path) => { try { return new Uint8Array(await readFile(path)); } catch { return null; } };
     let result;
     try {
-      const raw = target === "-" ? Buffer.concat(await Array.fromAsync(process.stdin)) : await readFile(target);
+      const parts = [];
+      if (target === "-") for await (const part of process.stdin) parts.push(part);
+      const raw = target === "-" ? Buffer.concat(parts) : await readFile(target);
       result = JSON.parse(raw.toString("utf8"));
     } catch (error) {
       console.error(`Could not read the answer: ${error.message}`);

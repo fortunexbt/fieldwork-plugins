@@ -2,51 +2,63 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Fieldwork, eight small tools you can run right here</title>
-  <meta name="description" content="Eight plugins for ChatGPT and Codex, each one a single Python file. This page downloads the real file and runs it in your browser on real public data: Minecraft frame pacing, video size budgets, exact CSV maths, deploy verification, glTF budgets, DXF previews and duplicate files.">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Fieldwork, tools whose answers get checked</title>
+  <meta name="description" content="Eight tools for ChatGPT and Codex. A second program works every answer out again from your own file, value by value, and says which numbers do not fit. Try them here on real files or on yours.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <meta property="og:title" content="Fieldwork, eight small tools you can run right here">
-  <meta property="og:description" content="Eight plugins for ChatGPT and Codex. The page runs each tool's real Python file in your browser on real public data.">
+  <meta property="og:title" content="Fieldwork, tools whose answers get checked">
+  <meta property="og:description" content="Eight tools for your agent. A second program works every answer out again from your file.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="og.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="theme-color" content="#cdd1ca">
-  <link rel="preload" href="fonts/barlow-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="fonts/barlow-semi-condensed-600-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <meta name="theme-color" content="#14263a">
+  <link rel="preload" href="fonts/national-park.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="art/wide-full.webp" as="image" media="(min-width: 761px)" fetchpriority="high">
+  <link rel="preload" href="art/tall-full.webp" as="image" media="(max-width: 760px)" fetchpriority="high">
   <link rel="stylesheet" href="style.css">
   <script type="application/json" id="catalog">{"plugins":[]}</script>
-  <script src="app.js" type="module"></script>
+  <script type="application/json" id="hero">[]</script>
+  <script src="app/main.js" type="module"></script>
 </head>
 <body>
-  <header class="topbar">
-    <a href="./" class="wordmark" aria-label="Fieldwork home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18M3 12h12M3 20h6"/></svg>Fieldwork</a>
-    <div class="toplinks"><span id="version">Plugin collection</span><a href="https://github.com/fortunexbt/fieldwork-plugins">Source on GitHub</a></div>
-  </header>
   <main>
-    <div class="bench">
-      <section class="kit" aria-labelledby="kit-title">
-        <h1 id="kit-title">Eight small tools for ChatGPT and Codex, running here on real data.</h1>
-        <p class="kit-note">Each key loads that plugin’s own Python file and runs it in your browser. Where a tool needs something a browser cannot give it, the printout says so.</p>
-        <div id="tool-list" role="tablist" aria-label="Plugins"></div>
-        <p class="local-note"><span class="status-dot" aria-hidden="true"></span>No account, no telemetry. The tools run in your execution environment, or here in your browser.</p>
+    <div id="case">
+      <section class="lid">
+        <header>
+          <a class="wordmark" href="./" data-home>Fieldwork</a>
+          <nav><a href="#how">How the checks score</a><a href="https://github.com/fortunexbt/fieldwork-plugins">Source</a></nav>
+        </header>
+        <div class="pitch">
+          <h1>Change any number your agent reports. A second program catches it.</h1>
+          <p>Eight tools for ChatGPT and Codex. Every answer is worked out again from your file by a checker that shares no code with the tool.</p>
+        </div>
+        <div class="proof">
+          <p class="speaker"><a id="who" href="#frame-lab">Frame Lab</a> says</p>
+          <div id="claim"><p class="statement big"><!--hero--></p></div>
+          <div class="controls"><button type="button" id="less" aria-label="Lower the number"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button><button type="button" id="more" aria-label="Raise the number"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg></button>
+            <p id="ruling" role="status" data-verdict="holds"><strong>Holds</strong> <span><!--ruling--></span></p>
+            <button type="button" id="stop">Hold this one</button></div>
+        </div>
       </section>
-      <section class="printer" aria-label="Tool output">
-        <div class="slot" aria-hidden="true"></div>
-        <article class="tape" id="tool-detail" role="tabpanel"></article>
+      <div id="foam"><picture><source media="(max-width: 760px)" srcset="art/tall-full.webp"><img src="art/wide-full.webp" alt="An open case with eight instruments in cut foam: a panel meter, a bar clamp, a reading glass, a hand stamp, a tape measure, a pair of dividers, a stopwatch and a spring balance." fetchpriority="high"></picture></div>
+      <section class="below">
+        <p class="drop">Pick up a tool, or drop a file on the case and the right one opens. <label class="button" for="any-file">Choose a file</label><input id="any-file" type="file" multiple class="visually-hidden"> It is read in this page and never uploaded.</p>
+        <div class="score" id="how">
+          <div>
+            <h2>I planted <!--planted--> wrong answers to see what gets through.</h2>
+            <p>Each checker is a separate JavaScript program that ships beside its Python tool and works a different way: it counts where the tool sorts, and measures triangles from their sides where the tool uses cross products. A checker is only worth having if it notices a mistake, so I changed one value at a time in real answers, then broke the tools themselves, and counted.</p>
+            <p>Most of what gets past sits in fields the checker already lists as not checked. The rest are changes in the last printed digit of a figure it can only confirm to within a tolerance. It cannot tell you that you asked the wrong question.</p>
+          </div>
+          <div class="table"><p class="head"><span>Tool</span><span class="keys"><i class="caught"></i>caught <i class="missed"></i>missed <i class="declared"></i>listed as not checked</span><span>Wrong values caught</span><span>Broken tools caught</span></p><ol id="scores"></ol></div>
+        </div>
       </section>
     </div>
-    <section class="about" id="tool-about" aria-label="Install the selected plugin"></section>
-    <section class="principles" aria-label="How the tools work">
-      <div><h2>The tool reads the actual file.</h2><p>Results come from parsing the input you give it. Nothing is guessed from a filename or an extension.</p></div>
-      <div><h2>You can check the work.</h2><p>Hashes, source-row ranges, budgets and undo receipts come back alongside the answer.</p></div>
-      <div><h2>Install only what you need.</h2><p>Each plugin is a separate package. A tool that needs FFmpeg or ezdxf says so before it runs.</p></div>
-    </section>
+    <div id="bench" hidden>
+      <header class="tray-head"><a class="wordmark" href="./" data-home>Fieldwork</a><nav id="tray" aria-label="Tools"></nav></header>
+      <article id="bench-body"></article>
+    </div>
   </main>
-  <footer>
-    <span>Fieldwork, by Fortune</span>
-    <div><a href="support.html">Support and compatibility</a><a href="privacy.html">Privacy</a><a href="terms.html">License and terms</a></div>
-  </footer>
-  <div class="toast" id="toast" role="status"></div>
+  <footer><span>Fieldwork by fortunexbt</span><nav><a href="https://github.com/fortunexbt/fieldwork-plugins">Source</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="terms.html">Licence and terms</a></nav></footer>
+  <div class="dropmark" aria-hidden="true"><p>Let go to open it with the right tool</p></div>
 </body>
 </html>
