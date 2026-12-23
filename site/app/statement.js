@@ -57,7 +57,7 @@ export function numberField(original, onChange) {
     set(value) { input.value = value; fit(); },
     nudge(amount) { const now = Number(input.value.replace(/,/g, '')); field.set(show(Math.max(0, (Number.isFinite(now) ? now : 0) + amount * step))); onChange(); },
   };
-  const fit = () => { input.style.width = `${0.1 + 0.89 * Math.max(1, input.value.replace(/[.,]/g, '').length) + 0.4 * (input.value.match(/[.,]/g) ?? []).length}ch`; input.classList.toggle('changed', input.value !== original); };
+  const fit = () => { input.style.width = `${0.2 + [...input.value || '0'].reduce((sum, mark) => sum + (/[.,]/.test(mark) ? 0.42 : mark === '1' ? 0.75 : mark === '0' ? 1.02 : 0.95), 0)}ch`; input.classList.toggle('changed', input.value !== original); };
   input.addEventListener('input', () => { input.value = input.value.replace(/[^\d.,]/g, ''); fit(); onChange(); });
   input.addEventListener('blur', () => { if (!/\d/.test(input.value)) { field.set(original); onChange(); } });
   input.addEventListener('keydown', (event) => {

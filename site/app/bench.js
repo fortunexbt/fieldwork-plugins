@@ -42,8 +42,8 @@ export async function openBench(host, id) {
     const run = runs.get(shown) ?? [...runs.values()][0];
     if (text) { state.textContent = text; state.dataset.busy = ''; return; }
     delete state.dataset.busy;
-    if (run.own) state.textContent = `Your file, run in this page in ${run.seconds} s. Nothing was uploaded.`;
-    else if (run.live) state.textContent = `Run in this page in ${run.seconds} s${agrees === null ? '' : agrees.length ? `. Against the recording, ${plural(agrees.length, 'field')} changed: ${agrees.slice(0, 3).join(', ')}${agrees.length > 3 ? ' and more' : ''}` : ', with the same answer as the recording'}.`;
+    if (run.own) state.textContent = `Your file, run in this page in ${run.seconds || 'under 0.01'} s. Nothing was uploaded.`;
+    else if (run.live) state.textContent = `Run in this page in ${run.seconds || 'under 0.01'} s${agrees === null ? '' : agrees.length ? `. Against the recording, ${plural(agrees.length, 'field')} changed: ${agrees.slice(0, 3).join(', ')}${agrees.length > 3 ? ' and more' : ''}` : ', with the same answer as the recording'}.`;
     else state.textContent = `Recorded on ${new Date(run.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} with ${run.using}.`;
   }
   let agrees = null;

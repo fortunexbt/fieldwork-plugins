@@ -32,7 +32,7 @@ export async function mount(host, runs, api) {
   ask.addEventListener('change', go);
   sync();
   host.append(h('div', { class: 'above' }, h('h3', {}, 'Ask the table'), ask));
-  if (!answer) { host.append(status, h('p', { class: 'note' }, `${count(profile.shape?.rows ?? profile.row_count ?? 0)} rows read. Pick a question to work it out exactly.`)); return; }
+  if (!answer) { host.append(status, h('p', { class: 'note' }, `${count(profile.profile.row_count)} rows read. Pick a question to work it out exactly.`)); return; }
 
   const groups = answer.result_rows.slice(0, 24), rows = (await runs.get('profile').text(file)).split(/\r?\n/).filter((line, index) => index && line);
   const owner = new Int16Array(rows.length + 1).fill(-1);
@@ -62,7 +62,7 @@ export async function mount(host, runs, api) {
       draw.fillRect(strip * (1 - long), index * each, strip * long, Math.max(0.6, each - (each > 2.4 ? 1 : 0.25)));
     });
     groups.forEach((group, index) => {
-      const top = slot(index), bar = (width - middle - 12) * measure(group) / most, name = Object.values(group.group).map((value) => value ?? 'empty').join(', ') || 'All rows', inside = bar > 170;
+      const top = slot(index), bar = (width - middle - 12) * measure(group) / most, name = Object.values(group.group).map((value) => value ?? 'empty').join(', ') || 'All rows', wide = (draw.font = `700 20px ${css('--sans')}`, Math.max(draw.measureText(decimal(group.value)).width, draw.measureText(cut(name)).width * 0.7)) + 26, inside = bar > 170 || bar + wide > width - middle;
       draw.globalAlpha = lit === null || lit === index ? 1 : 0.4;
       draw.fillStyle = colour(index);
       draw.beginPath(); draw.roundRect(middle, top, Math.max(3, bar), tall, [0, 6, 6, 0]); draw.fill();

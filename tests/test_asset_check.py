@@ -1,3 +1,4 @@
+import html
 import base64
 import copy
 import hashlib
@@ -236,6 +237,18 @@ class AssetCheckCharacterizationTests(unittest.TestCase):
             self.assertEqual(result["data"]["file_footprint"]["external_bytes"], len(binary))
             self.assertEqual(result["data"]["file_footprint"]["total_asset_bytes"], expected_total)
             self.assertEqual(result["data"]["budgets"]["bytes"]["result"], "within")
+
+    def test_report_lists_the_warnings_of_the_answer(self):
+        with tempfile.TemporaryDirectory(prefix="asset-check-warnings-") as directory:
+            report = Path(directory) / "report.html"
+            source = Path(__file__).resolve().parents[1] / "samples/asset-check/Fox.gltf"
+            completed = self.run_cli("inspect", "--input", source, "--max-bytes", "150000", "--report", report)
+            self.assertEqual(completed.returncode, 3, completed.stderr)
+            warnings = json.loads(completed.stdout)["warnings"]
+            self.assertTrue(warnings)
+            page = report.read_text(encoding="utf-8")
+            for warning in warnings:
+                self.assertIn(f"<li>{html.escape(warning['message'])}</li>", page)
 
     def test_existing_report_is_preserved_and_not_overwritten(self):
         with tempfile.TemporaryDirectory(prefix="asset-check-output-") as directory:

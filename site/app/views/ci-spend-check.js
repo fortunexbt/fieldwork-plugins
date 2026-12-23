@@ -64,7 +64,7 @@ export async function mount(host, runs) {
   plot.node.addEventListener('pointerdown', look);
   plot.node.addEventListener('pointerleave', rest);
   const list = h('ol', { class: 'places' }, places.slice(0, 6).map((place, index) => h('li', {}, h('button', { type: 'button', style: { '--mark': `var(${PAINT[index % PAINT.length]})` }, 'aria-pressed': 'false', onclick(event) { const on = chosen !== index; chosen = on ? index : null; list.querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', String(on && button === event.currentTarget))); plot.redraw(); } },
-    h('b', {}, [place.job, place.step].filter(Boolean).join(' / ') || place.workflow), h('span', {}, `${place.failures} times, ${(place.repeat_minutes ?? 0).toFixed(1)} min after the first`)))));
+    h('b', {}, [place.job, place.step].filter(Boolean).join(' / ') || place.workflow), h('span', {}, place.failures === 1 ? 'Once' : `${place.failures} times, ${(place.repeat_minutes ?? 0).toFixed(1)} min after the first`)))));
   rest();
   host.append(h('div', { class: 'above' }, h('h3', {}, 'Every run in order, failures below the line')), h('div', { class: 'plot' }, plot.node), said, list,
     h('p', { class: 'note' }, `Bar height is the square root of the run's minutes. Times come from timestamps, not from a bill.${data.sampled ? ` GitHub holds ${count(data.available_run_count)} runs; these are the latest.` : ''}`));

@@ -22,7 +22,7 @@ SHAPES = json.loads((HERE / "pockets.json").read_text())
 PIXELS, LIP = 3.2, 10
 LABELS = {
     "wide": {"frame-lab": (-322, -42), "fit-to-upload": (-128, 43), "tablebeam": (-272, -146), "safe-tidy": (92, 22), "cad-rescue": (50, -137), "ci-spend-check": (276, -1), "shipproof": (262, -147), "asset-check": (366, 123)},
-    "tall": {"frame-lab": (-113, 119), "ci-spend-check": (58, 150), "asset-check": (156, 60), "tablebeam": (-124, -111), "safe-tidy": (24, -1), "shipproof": (128, -139), "cad-rescue": (-60, -199), "fit-to-upload": (-20, -307)},
+    "tall": {"frame-lab": (-113, 119), "ci-spend-check": (58, 150), "asset-check": (149, 60), "tablebeam": (-124, -111), "safe-tidy": (24, -1), "shipproof": (128, -139), "cad-rescue": (-60, -199), "fit-to-upload": (-20, -307)},
 }
 # Colour and finish: how strongly the light and dark sides show.
 M = {

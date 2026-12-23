@@ -1695,7 +1695,7 @@ def report_html(receipt: dict[str, Any], source_path: Path, output_path: Path) -
     if not material_rows:
         material_rows.append('<tr><td colspan="4" class="muted">No material texture references.</td></tr>')
 
-    warning_items = "".join(f"<li>{html.escape(value)}</li>" for value in receipt["warnings"])
+    warning_items = "".join(f"<li>{html.escape(item['message'])}</li>" for item in receipt["warnings"])
     if not warning_items:
         warning_items = "<li>No missing resource, decoder, or budget issues were found.</li>"
     selected_scene = None
