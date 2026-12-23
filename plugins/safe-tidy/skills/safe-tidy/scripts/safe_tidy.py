@@ -902,8 +902,9 @@ def command_inventory(args: argparse.Namespace) -> dict[str, Any]:
     root = _resolve_root(args.root)
     scan = _scan(root, max_files=DEFAULT_MAX_FILES, max_total_bytes=args.max_total_bytes)
     status = "needs_attention" if scan["skipped"] or scan["copy_families"] else "ok"
-    summary = f"Inspected {scan['files_scanned']} direct files and found {len(scan['duplicate_groups'])} exact-content duplicate groups"
-    summary += f" and {len(scan['copy_families'])} sets of look-alike names with different contents." if scan["copy_families"] else "."
+    copies, alike = len(scan["duplicate_groups"]), len(scan["copy_families"])
+    summary = f"Hashed {scan['files_scanned']} files: {copies} {'group is' if copies == 1 else 'groups are'} byte-identical"
+    summary += f", and {alike} {'set of look-alike names holds' if alike == 1 else 'sets of look-alike names hold'} different files." if alike else "."
     _explain_scan(scan)
     if scan["copy_families"]:
         scan["warnings"].append({"code": "copies_differ", "message": "Some files look like copies by name but hold different contents; open them before choosing one."})
@@ -923,7 +924,7 @@ def command_plan(args: argparse.Namespace) -> dict[str, Any]:
     if plan["conflicts"]:
         warnings.append({"code": "destination_conflicts", "message": "Some files have occupied or unsafe destinations and were excluded from moves."})
     status = "needs_attention" if scan["skipped"] or plan["conflicts"] else "ok"
-    summary = f"Prepared {len(plan['moves'])} proposed moves and {len(plan['conflicts'])} destination conflicts for review."
+    summary = f"Planned {len(plan['moves'])} moves with {len(plan['conflicts'])} conflicts. Nothing has moved yet."
     data = {"root": str(root), "moves": plan["moves"], "conflicts": plan["conflicts"], "skipped": plan["skipped"], "plan_sha256": plan["plan_sha256"]}
     return _envelope(status, summary, data=data, artifacts=[_artifact(output, "Organization plan")], warnings=warnings)
 
@@ -1020,7 +1021,7 @@ def command_apply(args: argparse.Namespace) -> dict[str, Any]:
         )
     return _envelope(
         "ok",
-        f"Applied {completed} reviewed file moves; the receipt can restore their original paths.",
+        f"Moved {completed} files. The receipt can put every one back.",
         data={"moves_applied": completed, "moves": moves, "plan_sha256": plan["plan_sha256"], "receipt": str(receipt_path)},
         artifacts=[_artifact(receipt_path, "Undo receipt")],
         warnings=[{"code": "empty_folders_remain_after_undo", "message": "Undo restores files and leaves any empty extension folders in place."}],

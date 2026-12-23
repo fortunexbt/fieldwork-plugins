@@ -1122,7 +1122,7 @@ def _query_data(
                 for name, group_value in group.items()
             )
             if isinstance(value, dict):
-                display = value["decimal"]
+                display = _rounded(value["decimal"])
             elif value is None:
                 display = "no values"
             else:
@@ -1163,20 +1163,26 @@ def _query_data(
     if not grouped:
         rendered = "no groups"
     elif group_by:
-        rendered = f"First {len(summary_groups)} groups: " + ", ".join(summary_groups)
         remaining_groups = len(grouped) - len(summary_groups)
+        rendered = (f"First {len(summary_groups)} groups: " if remaining_groups else "") + ", ".join(summary_groups)
         if remaining_groups:
             rendered += f"; plus {remaining_groups:,} other groups"
     elif op in {"avg", "median"}:
         value = result_rows[0]["value"] if result_rows else None
-        rendered = value["decimal"] if isinstance(value, dict) else "no values"
+        rendered = _rounded(value["decimal"]) if isinstance(value, dict) else "no values"
     else:
         rendered = str(result_rows[0]["value"]) if result_rows else "no groups"
     unit = f"{op} of {column}" if column else op
-    summary = f"Calculated {unit} for {len(selected_rows):,} matching rows: {rendered}."
+    summary = f"{unit[0].upper()}{unit[1:]} over {len(selected_rows):,} matching rows: {rendered}."
     if preview["truncated"]:
         summary += f" Showing the first {preview['returned']} groups; full results are available in an explicit export."
     return data, export_rows, summary, csv_columns if include_csv else None, full_data
+
+
+def _rounded(decimal: str) -> str:
+    """Six decimals are enough for a sentence; the exact value is in the data."""
+    whole, _, rest = decimal.partition(".")
+    return decimal if len(rest) <= 6 or "E" in decimal else f"{Decimal(decimal):.6f}"
 
 
 def _formula_safe_cell(value: Any) -> tuple[Any, bool]:
@@ -1269,7 +1275,7 @@ def _profile_command(args: argparse.Namespace) -> int:
     table = _read_table(args.csv, args.encoding, args.delimiter)
     data = _inspection_data(table, None if args.all_columns else MAX_INLINE_COLUMNS)
     status = "needs_attention" if _has_attention(table.warnings) else "ok"
-    summary = f"Inspected {len(table.rows):,} rows and {len(table.headers):,} columns in {table.path.name}."
+    summary = f"Read {len(table.rows):,} rows and {len(table.headers):,} columns in {table.path.name}."
     almost = [(position, column) for position, column in enumerate(data["profile"]["columns"]) if column["almost_numeric"]]
     warnings = list(table.warnings)
     for position, column in almost:

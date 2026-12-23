@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 
@@ -148,10 +149,20 @@ class FitToUploadCharacterizationTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), sentinel)
             self.assertFalse(Path(str(output) + ".receipt.json").exists())
 
-    def test_native_ffmpeg_geometry_error_does_not_publish_partial_files(self):
+    def test_odd_source_is_trimmed_to_a_size_h264_can_store(self):
+        with tempfile.TemporaryDirectory(prefix="fit-to-upload-odd-") as directory:
+            source, output = Path(directory) / "odd.mkv", Path(directory) / "even.mp4"
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=161x121:rate=15:duration=1",
+                            "-c:v", "ffv1", "-pix_fmt", "yuv444p", str(source)], capture_output=True, check=True)
+            completed = self._run_cli("encode", "--input", str(source), "--output", str(output), "--max-bytes", str(source.stat().st_size - 1))
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            stream = json.loads(completed.stdout)["data"]["streams"][0]
+            self.assertEqual((stream["width"], stream["height"]), (160, 120))
+
+    def test_failed_encode_does_not_publish_partial_files(self):
         with tempfile.TemporaryDirectory(prefix="fit-to-upload-ffmpeg-error-") as directory:
             root = Path(directory)
-            source = root / "synthetic-odd-dimensions.mkv"
+            source = root / "synthetic.mkv"
             output = root / "failed.mp4"
             subprocess.run(
                 [
@@ -165,7 +176,12 @@ class FitToUploadCharacterizationTests(unittest.TestCase):
                 check=True,
             )
             cap = source.stat().st_size - 1
-            completed = self._run_cli("encode", "--input", str(source), "--output", str(output), "--max-bytes", str(cap))
+            broken = root / "bin"
+            broken.mkdir()
+            (broken / "ffmpeg").write_text("#!/bin/sh\necho 'ffmpeg: disk is full' >&2\nexit 1\n")
+            (broken / "ffmpeg").chmod(0o755)
+            with unittest.mock.patch.dict(os.environ, {"PATH": f"{broken}{os.pathsep}{os.environ['PATH']}"}):
+                completed = self._run_cli("encode", "--input", str(source), "--output", str(output), "--max-bytes", str(cap))
             self.assertEqual(completed.returncode, 1, completed.stderr)
             result = json.loads(completed.stdout)
             self.assertEqual(result["data"]["error_code"], "ffmpeg_failed", result)

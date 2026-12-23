@@ -719,12 +719,15 @@ def run_verification(resources: list[dict[str, Any]], timeout: float, max_bytes:
     all_match = all(item["result"] == "match" for item in results)
     if all_match:
         status = "ok"
-        summary = f"All {len(results)} release resource(s) matched the selected local assets."
+        summary = "The live file is your local file." if len(results) == 1 else f"All {len(results)} live files are your local files."
     else:
         status = "needs_attention"
         mismatch = sum(item["result"] == "mismatch" for item in results)
         unavailable = sum(item["result"] == "unverifiable" for item in results)
-        summary = f"{mismatch} resource(s) mismatched and {unavailable} could not be fully verified out of {len(results)}."
+        if len(results) == 1:
+            summary = "The live file is not your local file." if mismatch else "The live file could not be fully checked."
+        else:
+            summary = f"Of {len(results)} live files, {mismatch} are not your local files and {unavailable} could not be fully checked."
     worst = next((index for index, item in enumerate(results) if item["result"] != "match"), 0)
     diagnosis = results[worst].get("diagnosis")
     if diagnosis:

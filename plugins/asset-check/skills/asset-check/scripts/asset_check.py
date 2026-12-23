@@ -1415,7 +1415,7 @@ def build_surface(document: dict[str, Any], path: Path, scenes: dict[str, Any], 
                       "median_triangle_px": round(percentile(ordered, 0.5) * scale, 2)})
     return {
         "status": "measured", "triangles": len(areas), "degenerate_triangles": degenerate,
-        "vertices_stored": submitted, "vertices_distinct": distinct, "vertex_shader_runs": shader_runs,
+        "vertices_stored": submitted, "vertices_distinct": distinct, "vertices_repeated": submitted - distinct, "vertex_shader_runs": shader_runs,
         "shader_runs_per_triangle": round(shader_runs / len(areas), 3), "skinned_bind_pose": skinned,
         "area": {"total": round(sum(areas), 6), "median": round(percentile(ordered, 0.5), 6),
                  "p10": round(percentile(ordered, 0.1), 6), "p90": round(percentile(ordered, 0.9), 6)},
@@ -1474,22 +1474,22 @@ def explain_asset(data: dict[str, Any], warnings: list[Any]) -> None:
         contract.because(f"{surface['triangles']:,} triangles need {surface['vertex_shader_runs']:,} vertex shader runs.", "surface.shader_runs_per_triangle",
                          "Simulated with a 32-entry first-in, first-out vertex cache. A well ordered, indexed mesh gets close to 0.7 per triangle; 3.0 means nothing is reused.")
         if surface["vertices_distinct"] < surface["vertices_stored"]:
-            contract.because(f"{surface['vertices_stored'] - surface['vertices_distinct']:,} of {surface['vertices_stored']:,} stored vertices are exact copies.", "surface.vertices_distinct",
+            contract.because(f"{surface['vertices_repeated']:,} of {surface['vertices_stored']:,} stored vertices are exact copies.", "surface.vertices_repeated",
                              "Two vertices match only when every attribute matches bit for bit. Welding them and adding an index buffer changes nothing on screen.")
-            warnings.append({"code": "duplicate_vertices", "message": f"{surface['vertices_stored'] - surface['vertices_distinct']:,} vertices are exact copies; weld and index the mesh."})
+            warnings.append({"code": "duplicate_vertices", "message": f"{surface['vertices_repeated']:,} vertices are exact copies; weld and index the mesh."})
         crowded = next((position for position, item in enumerate(surface["screen_sizes"]) if item["share"] >= 0.5), None)
         if crowded is not None:
             item = surface["screen_sizes"][crowded]
             contract.because(f"At {item['pixels_across']} pixels across, {item['share']:.0%} of the triangles cover under 4 pixels.", f"surface.screen_sizes[{crowded}].share", surface["screen_basis"])
         if surface["degenerate_triangles"]:
             warnings.append({"code": "degenerate_triangles", "message": f"{surface['degenerate_triangles']:,} triangles have no area and draw nothing."})
-    total = sum(item["gpu_bytes"] or 0 for item in textures)
-    if total:
-        contract.because(f"Textures take {total / 1e6:.1f} MB of GPU memory from {sum(item['file_bytes'] or 0 for item in textures) / 1e3:.0f} kB of files.", "textures[0].gpu_bytes",
+    heaviest = max((item for item in textures if item["gpu_bytes"]), key=lambda item: item["gpu_bytes"], default=None)
+    if heaviest:
+        contract.because(f"A {heaviest['file_bytes']:,} byte picture takes {heaviest['gpu_bytes']:,} bytes of graphics memory.", f"textures[{heaviest['index']}].gpu_bytes",
                          "Width times height times 4 bytes, plus a third for mipmaps. PNG and JPEG compression ends at upload; only KTX2 textures stay compressed.")
     for name, item in data["budgets"].items():
         if item["result"] == "over":
-            contract.because(f"The {name} budget is over by {item['measured'] - item['limit']:,}.", f"budgets.{name}.measured", f"Counted from {item['basis']}.")
+            contract.because(f"The {name} budget is over by {item['over_by']:,}.", f"budgets.{name}.measured", f"Counted from {item['basis']}.")
 
 
 def budget(limit: int | None, measured: int | None, basis: str) -> dict[str, Any]:
@@ -1499,7 +1499,8 @@ def budget(limit: int | None, measured: int | None, basis: str) -> dict[str, Any
         result = "unknown"
     else:
         result = "within" if measured <= limit else "over"
-    return {"limit": limit, "measured": measured, "basis": basis, "result": result}
+    return {"limit": limit, "measured": measured, "basis": basis, "result": result,
+            "over_by": measured - limit if result == "over" else 0}
 
 
 def make_report_data(path: Path, file_format: str, file_size: int, document: dict[str, Any],
@@ -1543,10 +1544,10 @@ def make_report_data(path: Path, file_format: str, file_size: int, document: dic
                  or any(row["geometry_status"] != "validated" for row in geometry["primitives"])
                  or any(result["result"] in {"over", "unknown"} for result in budgets.values()))
     status = "needs_attention" if attention else "ok"
-    summary_triangles = "unknown" if measured_triangles is None else str(measured_triangles)
+    summary_triangles = "an unknown number of" if measured_triangles is None else f"{measured_triangles:,}"
     summary = (
-        f"Primitives: {geometry['primitive_count']}; mesh definitions: {geometry['mesh_count']}. "
-        f"Active-scene triangle candidates: {summary_triangles}. Source file: {file_size} bytes."
+        f"The scene draws {summary_triangles} triangles"
+        + (f" and the files take {footprint['total_asset_bytes']:,} bytes." if footprint.get("total_asset_bytes") else f". The model file takes {file_size:,} bytes.")
     )
     data = {
         "source": {"name": path.name, "format": file_format, "bytes": file_size,

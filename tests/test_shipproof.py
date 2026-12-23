@@ -109,7 +109,7 @@ class ShipProofTests(unittest.TestCase):
             code, stale = self.run_cli("verify", "--url", self.base_url + "/stale.js", "--asset", asset,
                                        "--marker", "demo-release-2026-09")
             stale_resource = stale["data"]["resources"][0]
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(stale["status"], "needs_attention")
             self.assertEqual(stale_resource["result"], "mismatch")
             self.assertIn("mismatch", {check["result"] for check in stale_resource["checks"]})
@@ -117,7 +117,7 @@ class ShipProofTests(unittest.TestCase):
             code, spa = self.run_cli("verify", "--url", self.base_url + "/spa.js", "--asset", asset,
                                      "--marker", "demo-release-2026-09")
             spa_resource = spa["data"]["resources"][0]
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(spa_resource["status_code"], 200)
             self.assertEqual(spa_resource["headers"]["content-type"], "text/html; charset=utf-8")
             self.assertEqual(spa_resource["result"], "mismatch")
@@ -132,7 +132,7 @@ class ShipProofTests(unittest.TestCase):
 
             code, encoded = self.run_cli("verify", "--url", self.base_url + "/compressed.js", "--asset", asset)
             encoded_resource = encoded["data"]["resources"][0]
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(encoded_resource["result"], "unverifiable")
             self.assertEqual(encoded_resource["headers"]["content-encoding"], "gzip")
             self.assertIn("unsupported_content_encoding", encoded_resource["reasons"])
@@ -141,20 +141,20 @@ class ShipProofTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             asset = self.write_expected_asset(temp)
             code, missing_route = self.run_cli("verify", "--url", self.base_url + "/missing.js", "--asset", asset)
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(missing_route["data"]["resources"][0]["status_code"], 404)
             self.assertEqual(missing_route["data"]["resources"][0]["result"], "mismatch")
 
             absent = Path(temp) / "does-not-exist.js"
             code, missing_local = self.run_cli("verify", "--url", self.base_url + "/fresh.js", "--asset", absent)
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(missing_local["data"]["resources"][0]["result"], "unverifiable")
             self.assertIn("expected_asset_missing", missing_local["data"]["resources"][0]["reasons"])
 
             oversized = self.write_expected_asset(temp, b"x" * 1100, "large.js")
             code, capped = self.run_cli("verify", "--url", self.base_url + "/large.js", "--asset", oversized,
                                         "--max-bytes", "1024")
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(capped["data"]["resources"][0]["result"], "unverifiable")
             self.assertIn("response_exceeds_limit", capped["data"]["resources"][0]["reasons"])
 
@@ -190,7 +190,7 @@ class ShipProofTests(unittest.TestCase):
                                "asset": asset.name, "sha256": "0" * 64}],
             }), encoding="utf-8")
             code, result = self.run_cli("verify", "--manifest", manifest)
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(result["data"]["resources"][0]["result"], "mismatch")
 
     def git(self, cwd, *args):
@@ -231,7 +231,7 @@ class ShipProofTests(unittest.TestCase):
             out_dir = temp / "clean-handoff"
             code, preview = self.run_cli("handoff", "--repo", clone, "--out-dir", out_dir,
                                          "--include", "src/**/*.py", "--preview")
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertTrue(preview["data"]["preview"])
             resolved_out = out_dir.resolve()
             self.assertEqual(preview["data"]["planned_outputs"], [str(resolved_out / "handoff.md"), str(resolved_out / "manifest.json")])
@@ -270,7 +270,7 @@ class ShipProofTests(unittest.TestCase):
             (source / "scratch.txt").write_text("UNTRACKED_CONTENT_SENTINEL", encoding="utf-8")
             dirty_out = temp / "dirty-handoff"
             code, dirty = self.run_cli("handoff", "--repo", source, "--out-dir", dirty_out, "--preview")
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(dirty["status"], "needs_attention")
             self.assertEqual(dirty["data"]["dirty_path_count"], 2)
             self.assertFalse(dirty_out.exists())

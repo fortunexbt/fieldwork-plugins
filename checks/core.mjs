@@ -7,6 +7,15 @@ const text = (bytes) => new TextDecoder("utf-8", { ignoreBOM: false }).decode(by
 const hex = (buffer) => [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const sha256 = async (bytes) => hex(await crypto.subtle.digest("SHA-256", bytes));
 
+// Work that depends only on the file is kept, so checking an edited answer again is quick.
+const kept = new WeakMap();
+function once(object, key, make) {
+  if (!kept.has(object)) kept.set(object, new Map());
+  const store = kept.get(object);
+  if (!store.has(key)) store.set(key, make());
+  return store.get(key);
+}
+
 function at(root, path) {
   return path.split(/[.[\]]+/).filter(Boolean).reduce((value, key) => (isObject(value) ? value[key] : undefined), root);
 }
@@ -106,25 +115,44 @@ class Check {
     return bytes;
   }
 
+  // The value must be the option that was asked for on the command line.
+  asked(path, option, says) {
+    const list = this.result.provenance?.arguments ?? [], value = option === null ? list[1] : list[list.indexOf(option) + 1];
+    const base = (item) => String(item).split("/").at(-1), told = at(this.data, path);
+    return this.test(path, typeof told === "string" && base(told) === base(value), says, "Read it from the command.");
+  }
+
   // Every number in a sentence must be a number in the checked answer, as printed.
   sentence(where, sentence) {
-    const known = this.numbers();
-    const wrong = numbersIn(sentence).filter((item) => !known.some((value) => fits(item, value)))
-      .map((item) => ({ at: where, answer: item.text, found: null }));
+    const wrong = this.trace(sentence).filter((item) => item.at === null).map((item) => ({ at: where, answer: item.text, found: null }));
     return this.record(where, wrong.length === 0, `Every number in "${sentence.length > 80 ? `${sentence.slice(0, 77)}...` : sentence}" is in the answer.`,
       "Matched each printed number to a value in the data, allowing only for rounding.", wrong);
+  }
+
+  // Finds where in the answer each number of a sentence comes from. When several values
+  // would do, it takes the one whose name shares most words with the sentence.
+  trace(sentence) {
+    const words = new Set((sentence.toLowerCase().match(/[a-z]{3,}/g) ?? []).map(stem));
+    const score = (path) => (path.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((word) => words.has(stem(word))).length - path.length / 1000;
+    return numbersIn(sentence).map((item) => {
+      const from = this.numbers().filter((known) => fits(item, known.value)).map((known) => known.path);
+      return { text: item.text, index: item.index, at: from.length ? from.reduce((a, b) => (score(b) > score(a) ? b : a)) : null };
+    });
   }
 
   numbers() {
     if (this.known) return this.known;
     const known = [];
-    const add = (value) => {
-      if (typeof value === "number") known.push(value);
-      else if (typeof value === "string" && value.length < 400) known.push(...numbersIn(value).map((item) => item.value));
-      else if (Array.isArray(value)) { known.push(value.length); value.forEach(add); } else if (isObject(value)) Object.values(value).forEach(add);
+    const add = (value, path) => {
+      if (typeof value === "number") known.push({ value, path });
+      else if (typeof value === "string" && value.length < 400) known.push(...numbersIn(value).map((item) => ({ value: item.value, path })));
+      else if (Array.isArray(value)) {
+        known.push({ value: value.length, path });
+        if (value.length <= 60) value.forEach((item, index) => add(item, `${path}[${index}]`)); // A long series would match almost any number.
+      } else if (isObject(value)) for (const key of Object.keys(value)) add(value[key], path ? `${path}.${key}` : key);
     };
-    add(this.data);
-    add(this.result.provenance?.inputs);
+    add(this.data, "");
+    add(this.result.provenance?.inputs, "inputs");
     this.known = known;
     return known;
   }
@@ -142,6 +170,7 @@ class Check {
   }
 }
 
+const stem = (word) => word.replace(/(?:ies|es|s|ed|ing)$/, "").slice(0, 6);
 class Unchecked extends Error {}
 const SKIP = Symbol("not part of this comparison");
 
@@ -186,9 +215,8 @@ export async function check(result, world, { says } = {}) {
   const report = run.finish(note ? { note } : {});
   if (note && report.verdict === "holds") report.verdict = "not_checked";
   if (says !== undefined) {
-    const known = run.numbers();
-    report.said = numbersIn(says).map((item) => ({ ...item, found: known.some((value) => fits(item, value)) }));
-    if (report.verdict === "holds" && report.said.some((item) => !item.found)) report.verdict = "broken";
+    report.said = run.trace(says);
+    if (report.verdict === "holds" && report.said.some((item) => item.at === null)) report.verdict = "broken";
   }
   return report;
 }
@@ -226,7 +254,7 @@ if (typeof process !== "undefined" && process.argv?.[1] && import.meta.url.start
       async list(path) { try { return (await readdir(path, { withFileTypes: true })).filter((item) => item.isFile()).map((item) => item.name); } catch { return null; } },
       async get(url) {
         const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-        return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
+        return { status: response.status, url: response.url, bytes: new Uint8Array(await response.arrayBuffer()) };
       },
     };
     const report = await check(result, world, { says });
@@ -238,7 +266,7 @@ if (typeof process !== "undefined" && process.argv?.[1] && import.meta.url.start
         console.log(`  ${claim.verdict === "holds" ? "ok " : "BAD"} ${claim.says}`);
         for (const item of claim.wrong) console.log(`        ${item.at}: the answer says ${show(item.answer)}, the file says ${show(item.found)}`);
       }
-      for (const item of report.said ?? []) if (!item.found) console.log(`  BAD ${item.text} is not in the answer`);
+      for (const item of report.said ?? []) console.log(item.at === null ? `  BAD ${item.text} is not in the answer` : `  ok  ${item.text} is ${item.at}`);
       if (report.not_checked.length) console.log(`  not checked: ${report.not_checked.join(", ")}`);
     }
     process.exit({ holds: 0, broken: 3, not_checked: 1 }[report.verdict]);

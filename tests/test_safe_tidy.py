@@ -54,8 +54,7 @@ class SafeTidyCliTests(unittest.TestCase):
     def make_plan(self, name: str = "plan.json") -> Path:
         plan = self.out / name
         completed, envelope = self.run_cli("plan", "--root", str(self.root), "--output", str(plan))
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn(envelope["status"], {"ok", "needs_attention"})
+        self.assertEqual(completed.returncode, {"ok": 0, "needs_attention": 3}[envelope["status"]], completed.stderr)
         return plan
 
     @staticmethod
@@ -78,13 +77,15 @@ class SafeTidyCliTests(unittest.TestCase):
 
         completed, envelope = self.run_cli("inventory", "--root", str(self.root))
 
-        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
         data = envelope["data"]
         self.assertEqual(data["files_scanned"], 2)
         self.assertEqual(data["duplicate_groups"], [{
             "sha256": hashlib.sha256(b"same\x00bytes").hexdigest(),
             "size_bytes": 10,
             "paths": ["one.txt", "two.md"],
+            "suggested_keep": "two.md",
+            "reclaimable_bytes": 10,
         }])
         self.assertNotIn("hidden.txt", json.dumps(data))
         self.assertIn("symlink", {item["reason"] for item in data["skipped"]})
@@ -213,7 +214,7 @@ class SafeTidyCliTests(unittest.TestCase):
         undone, undo_envelope = self.run_cli(
             "undo", "--root", str(self.root), "--receipt", str(receipt_path)
         )
-        self.assertEqual(undone.returncode, 1)
+        self.assertEqual(undone.returncode, 3)
         self.assertEqual(undo_envelope["data"]["error_code"], "target_changed")
         self.assertEqual(target.read_text(encoding="utf-8"), "user edit")
         self.assertFalse((self.root / "readme.txt").exists())

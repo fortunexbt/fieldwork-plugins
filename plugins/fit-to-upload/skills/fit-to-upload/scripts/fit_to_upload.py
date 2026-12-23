@@ -467,13 +467,22 @@ def _budget(info: dict[str, Any], cap: int, audio_mode: str) -> dict[str, Any] |
             "reserve_bytes": max(0, cap - overhead - audio - video), "video_bitrate_bps": target}
 
 
+def _even(video: dict[str, Any]) -> tuple[int, int]:
+    """The source size without its odd last row or column, which 4:2:0 H.264 cannot store."""
+    return max(2, video["width"] // 2 * 2), max(2, video["height"] // 2 * 2)
+
+
 def _scaled(video: dict[str, Any], height: int) -> tuple[int, int]:
     """The even width and height closest to the source shape."""
+    full_width, full_height = _even(video)
+    if height >= full_height:
+        return full_width, full_height
     height -= height % 2
-    return max(2, round(video["width"] * height / video["height"] / 2) * 2), max(2, height)
+    return max(2, round(full_width * height / full_height / 2) * 2), max(2, height)
 
 
 def _rung_heights(height: int) -> list[int]:
+    height -= height % 2
     heights = []
     for share in (1, 3 / 4, 1 / 2, 3 / 8, 1 / 4):
         candidate = round(height * share / 2) * 2
@@ -512,7 +521,7 @@ def _plan_data(input_path: Path, output: Path, receipt: Path, info: dict[str, An
                  "source_under_cap": fits_under_cap, "already_fits": False, "action": "cannot re-encode audio-only media", "budget": None, "video_bitrate_bps": None,
                  "audio_choice": audio_mode, "duration_seconds": info["duration_seconds"],
                  "source_streams": info["streams"]}, warnings, "video_required")
-    size = _scaled(video, height) if height and height < video["height"] else None
+    size = _scaled(video, height or video["height"]) if video.get("width") and video.get("height") else (None, None)
     target = _target_bitrate(info, cap, audio_mode)
     if not info.get("duration_seconds") or info["duration_seconds"] <= 0:
         warnings.append("The duration could not be determined, so a size budget cannot be calculated safely.")
@@ -527,7 +536,7 @@ def _plan_data(input_path: Path, output: Path, receipt: Path, info: dict[str, An
             "source_under_cap": fits_under_cap, "already_fits": False, "action": "two-pass H.264 encode", "video_bitrate_bps": target,
             "audio_choice": audio_mode, "duration_seconds": info["duration_seconds"],
             "budget": _budget(info, cap, audio_mode),
-            "output_dimensions": {"width": size[0] if size else video.get("width"), "height": size[1] if size else video.get("height")},
+            "output_dimensions": {"width": size[0], "height": size[1]},
             "source_streams": info["streams"], "container_allowance_bytes": max(2048, min(65536, int(cap * 0.025)))}
     return data, warnings, impossible
 
@@ -607,9 +616,9 @@ def run_ffmpeg(command: list[str], duration: float, phase: str) -> None:
 
 def _ffmpeg_command(ffmpeg: str, input_path: Path, output_path: Path, passlog: Path,
                     bitrate: int, pass_number: int, audio_mode: str, *,
-                    size: tuple[int, int] | None = None, window: tuple[float, float] | None = None) -> list[str]:
+                    size: tuple[int, int], source_size: tuple[int, int], window: tuple[float, float] | None = None) -> list[str]:
     seek = ["-ss", f"{window[0]:.3f}", "-t", f"{window[1]:.3f}"] if window else []
-    scale = ["-vf", f"scale={size[0]}:{size[1]}:flags=lanczos"] if size else []
+    scale = ["-vf", f"crop={source_size[0]}:{source_size[1]}:0:0" + (f",scale={size[0]}:{size[1]}:flags=lanczos" if size != source_size else "")]
     command = [ffmpeg, "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:2", *seek, "-i", str(input_path),
                "-map", "0:v:0", *scale, "-sn", "-dn", "-c:v", "libx264", "-preset", "veryfast",
                "-b:v", str(bitrate), "-maxrate", str(max(bitrate, int(bitrate * 1.25))),
@@ -729,15 +738,14 @@ def encode(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, str
             verify_encoded(source_info, output_info, "copy", cap, video_reencoded=False) if _first_video(source_info) else None
         else:
             target = plan["video_bitrate_bps"]
-            source_video = _first_video(source_info)
-            wanted = (plan["output_dimensions"]["width"], plan["output_dimensions"]["height"])
-            size = wanted if source_video and wanted != (source_video["width"], source_video["height"]) else None
+            size = (plan["output_dimensions"]["width"], plan["output_dimensions"]["height"])
+            source_size = _even(_first_video(source_info))
             assert isinstance(target, int)
             for attempt in range(MAX_SIZE_RETRIES + 1):
                 passlog = temp_dir / f"pass-{attempt + 1}"
                 staged_output.unlink(missing_ok=True)
-                run_ffmpeg(_ffmpeg_command(ffmpeg, input_path, staged_output, passlog, target, 1, args.audio, size=size), duration, f"pass 1/2, attempt {attempt + 1}")
-                run_ffmpeg(_ffmpeg_command(ffmpeg, input_path, staged_output, passlog, target, 2, args.audio, size=size), duration, f"pass 2/2, attempt {attempt + 1}")
+                run_ffmpeg(_ffmpeg_command(ffmpeg, input_path, staged_output, passlog, target, 1, args.audio, size=size, source_size=source_size), duration, f"pass 1/2, attempt {attempt + 1}")
+                run_ffmpeg(_ffmpeg_command(ffmpeg, input_path, staged_output, passlog, target, 2, args.audio, size=size, source_size=source_size), duration, f"pass 2/2, attempt {attempt + 1}")
                 if not staged_output.is_file():
                     raise ToolError("ffmpeg_failed", "ffmpeg finished without creating the expected MP4 output.")
                 actual_bytes = staged_output.stat().st_size
@@ -768,7 +776,7 @@ def encode(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, str
         result_data = {
             "input": str(input_path), "output": str(output), "receipt": str(receipt),
             "operation": operation, "source_bytes": source_info["size_bytes"],
-            "actual_bytes": output_info["size_bytes"], "max_bytes": cap,
+            "actual_bytes": output_info["size_bytes"], "max_bytes": cap, "bytes_under_cap": cap - output_info["size_bytes"],
             "duration_seconds": output_info["duration_seconds"], "streams": output_info["streams"],
             "fidelity": fidelity, "video_bitrate_bps": actual_video_bitrate,
             "validation": {"within_cap": output_info["size_bytes"] <= cap,
@@ -778,7 +786,7 @@ def encode(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, str
                            "audio_stream_count": len(_audio_streams(output_info))},
             "created_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
-        contract.because(f"The file is {cap - output_info['size_bytes']:,} bytes under the cap.", "actual_bytes", "Measured on disk after the encode, then probed again.")
+        contract.because(f"The file is {result_data['bytes_under_cap']:,} bytes under the cap.", "bytes_under_cap", "Measured on disk after the encode, then probed again.")
         result = contract.envelope("ok", f"Verified {output_info['size_bytes']} byte MP4 under the {cap}-byte cap.", result_data,
                           [{"path": str(output), "label": "Encoded MP4", "media_type": "video/mp4"},
                            {"path": str(receipt), "label": "Verification receipt", "media_type": "application/json"}], warnings)
@@ -806,7 +814,7 @@ def encode(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, str
 def _measure_ssim(ffmpeg: str, encoded: Path, source: Path, window: tuple[float, float], size: tuple[int, int], stats: Path) -> list[float]:
     """Scale an encode back to the source size and compare every frame with the original."""
     graph = (f"[0:v]scale={size[0]}:{size[1]}:flags=bicubic,format=yuv420p,setpts=PTS-STARTPTS[a];"
-             f"[1:v]format=yuv420p,setpts=PTS-STARTPTS[b];[a][b]ssim=stats_file={stats.name}")
+             f"[1:v]crop={size[0]}:{size[1]}:0:0,format=yuv420p,setpts=PTS-STARTPTS[b];[a][b]ssim=stats_file={stats.name}")
     completed = subprocess.run(
         [ffmpeg, "-hide_banner", "-v", "error", "-i", str(encoded), "-ss", f"{window[0]:.3f}", "-t", f"{window[1]:.3f}",
          "-i", str(source), "-lavfi", graph, "-an", "-f", "null", os.devnull],
@@ -840,17 +848,17 @@ def ladder(args: argparse.Namespace) -> int:
 
     length = min(duration, float(args.sample_seconds))
     window = (max(0.0, (duration - length) / 2), length)
-    source_size = (video["width"], video["height"])
+    source_size = _even(video)
     fps, target = _fps(video), budget["video_bitrate_bps"]
     rungs: list[dict[str, Any]] = []
     artifacts: list[dict[str, str]] = []
     with tempfile.TemporaryDirectory(prefix="fit-to-upload-ladder-") as temporary:
         work = Path(temporary)
         for height in _rung_heights(video["height"]):
-            size = source_size if height == video["height"] else _scaled(video, height)
+            size = _scaled(video, height)
             encoded, passlog = work / f"rung-{height}.mp4", work / f"rung-{height}"
             for number in (1, 2):
-                run_ffmpeg(_ffmpeg_command(ffmpeg, input_path, encoded, passlog, target, number, "drop", size=size, window=window),
+                run_ffmpeg(_ffmpeg_command(ffmpeg, input_path, encoded, passlog, target, number, "drop", size=size, source_size=source_size, window=window),
                            length, f"{size[0]}x{size[1]}, pass {number}/2")
             scores = _measure_ssim(ffmpeg, encoded, input_path, window, source_size, work / f"rung-{height}.log")
             rungs.append({
@@ -870,7 +878,7 @@ def ladder(args: argparse.Namespace) -> int:
                 if os.path.lexists(target_path):
                     raise ToolError("output_exists", f"Refusing to overwrite existing frame: {target_path}")
                 completed = subprocess.run([ffmpeg, "-hide_banner", "-v", "error", "-ss", f"{when:.3f}", "-i", str(path), "-frames:v", "1",
-                                            "-vf", f"scale={source_size[0]}:{source_size[1]}:flags=bicubic", str(target_path)],
+                                            "-vf", f"crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale={source_size[0]}:{source_size[1]}:flags=bicubic", str(target_path)],
                                            capture_output=True, text=True, timeout=120, check=False)
                 if completed.returncode != 0 or not target_path.is_file():
                     raise ToolError("frame_failed", f"ffmpeg could not save the {name} frame.")
@@ -881,10 +889,10 @@ def ladder(args: argparse.Namespace) -> int:
                      "Every rung spent the same bitrate, was scaled back to the source size and compared frame by frame with SSIM. The highest mean wins; a near tie goes to the larger picture.")
     contract.because(f"At full size this budget is {full['bits_per_pixel']:.3f} bits per pixel.", "rungs[0].bits_per_pixel",
                      "Video bitrate divided by width, height and frame rate. A smaller picture gives each pixel more bits but starts with less detail.")
-    contract.because(f"Audio and the container take {budget['container_bytes'] + budget['audio_bytes']:,} bytes before any video.", "budget.audio_bytes",
+    contract.because(f"Audio takes {budget['audio_bytes']:,} bytes and the container {budget['container_bytes']:,} before any video.", "budget.audio_bytes",
                      "Copied audio cannot shrink, so it is paid for first.")
     data = {"input": str(input_path), "source_bytes": info["size_bytes"], "max_bytes": cap, "cap_unit": unit, "audio_choice": args.audio,
-            "duration_seconds": duration, "source_dimensions": {"width": source_size[0], "height": source_size[1]}, "frame_rate": round(fps, 3),
+            "duration_seconds": duration, "source_dimensions": {"width": video["width"], "height": video["height"]}, "frame_rate": round(fps, 3),
             "budget": budget, "sample": {"start_seconds": round(window[0], 3), "seconds": round(length, 3)},
             "rungs": rungs, "chosen_height": chosen["height"], "chosen_ssim": chosen["ssim"], "frame_shown": chosen["worst_frame"]}
     warnings = []
@@ -929,7 +937,7 @@ def run(args: argparse.Namespace) -> int:
                 data["recommendation"] = "Try --audio aac, --audio drop, or choose a larger cap."
             if data["budget"]:
                 spent = data["budget"]
-                contract.because(f"Video gets {spent['video_bitrate_bps'] // 1000:,} kb/s.", "budget.video_bitrate_bps",
+                contract.because(f"Video gets {spent['video_bitrate_bps']:,} bits a second.", "budget.video_bitrate_bps",
                                  f"The cap minus {spent['container_bytes']:,} bytes of container and {spent['audio_bytes']:,} bytes of audio, spread over the duration, then cut by a tenth so the first encode usually lands under the cap.")
             return contract.finish(status, summary, data, warnings=warnings)
         result, _ = encode(args)

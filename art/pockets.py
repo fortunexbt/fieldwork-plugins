@@ -48,9 +48,9 @@ LAYOUTS = {
     "wide": {"size": [800, 330], "at": {
         "frame-lab": (-322, 54, 0), "fit-to-upload": (-122, 100, 0), "tablebeam": (-226, -76, -62),
         "safe-tidy": (98, 88, 0), "cad-rescue": (68, -84, 0), "ci-spend-check": (276, 76, 0),
-        "shipproof": (262, -78, 0), "asset-check": (368, -8, 90)}},
+        "shipproof": (262, -78, 0), "asset-check": (368, 10, -90)}},
     "tall": {"size": [390, 640], "at": {
-        "frame-lab": (-113, 214, 0), "ci-spend-check": (58, 226, 0), "asset-check": (158, 172, 90),
+        "frame-lab": (-113, 214, 0), "ci-spend-check": (58, 226, 0), "asset-check": (158, 190, -90),
         "tablebeam": (-122, 10, 14), "safe-tidy": (28, 64, 0), "shipproof": (128, -72, 0),
         "cad-rescue": (-36, -148, 0), "fit-to-upload": (-28, -252, 0)}},
 }

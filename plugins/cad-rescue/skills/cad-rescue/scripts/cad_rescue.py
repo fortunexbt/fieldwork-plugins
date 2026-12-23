@@ -693,9 +693,9 @@ def _inspect_dxf(
         warnings.append({"code": "extents_unavailable", "message": "No finite model-space bounds could be computed."})
     status = "needs_attention" if errors or bounds is None or linework.get("gaps") or linework.get("drawn_twice") else "ok"
     summary = (
-        f"Inspected {entity_count} model-space entities on {len(by_layer)} layers."
+        f"The drawing holds {entity_count:,} entities on {len(by_layer)} layers."
         if status == "ok"
-        else f"Read {entity_count} model-space entities, with drawing issues that need review."
+        else f"The drawing holds {entity_count:,} entities, and something in it needs a look."
     )
     return _envelope(status, summary, data=data, warnings=warnings)
 
@@ -1358,6 +1358,7 @@ def _recover(args: argparse.Namespace) -> dict[str, Any]:
             "entity_count": entity_total,
             "opened_before": opened_before,
             "repairs": repairs,
+            "repaired": len(repairs) - dropped,
             "dropped": dropped,
             "validation": {"reopened": True, "remaining_audit_errors": 0, "entity_counts_preserved": True},
             "receipt": receipt,
