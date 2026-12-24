@@ -28,7 +28,7 @@ export async function mount(host, runs, api) {
   for (const [name, at] of heads) board.append(h('div', { class: 'folder', style: { top: `${at * ROW}px` } }, name ? `${name}/` : 'Stays'));
   const chips = order.map((file, index) => {
     const twin = twins.get(file.path), family = alike.get(file.path);
-    const chip = h('div', { class: `file${twin ? ' twin' : ''}${family ? ' alike' : ''}`, title: `SHA-256 ${file.sha256}` }, h('span', {}, file.path), h('small', {}, twin ? (twin.suggested_keep === file.path ? 'keep this one' : 'same bytes') : family ? 'differs from its twin' : size(file.size_bytes)));
+    const chip = h('div', { class: `file${twin ? ' twin' : ''}${family ? ' alike' : ''}`, title: `SHA-256 ${file.sha256}` }, h('span', {}, file.path), h('small', {}, twin ? (twin.suggested_keep === file.path ? 'keep this one' : 'same bytes') : family ? 'differs' : size(file.size_bytes)));
     chip.style.setProperty('--from', `${index * ROW}px`);
     chip.style.setProperty('--to', `${place.get(file.path) * ROW}px`);
     board.append(chip);
