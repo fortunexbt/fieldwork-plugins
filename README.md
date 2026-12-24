@@ -8,6 +8,12 @@ language, shares no code with the tool, opens your file itself and works the val
 Hand it the sentence your agent wrote and it also says which numbers in that sentence are not in
 the answer.
 
+**Seven of the eight tools have zero dependencies.** Each is one file on Python's standard library,
+and every checker is plain JavaScript on Node's own modules. CAD Rescue needs ezdxf. Fit to Upload
+runs the FFmpeg you installed. Frame Lab's optional Minecraft recorder is separate from the tool and
+needs ASM and Minescript. The page runs the tools in Pyodide, and the packages in
+`requirements-dev.txt` only test them.
+
 [![The open case on the front page, with a sentence from Frame Lab being checked](docs/case.webp)](https://fieldwork-plugins.vercel.app)
 
 **[Try it on your own file](https://fieldwork-plugins.vercel.app).** The page runs seven
@@ -109,6 +115,8 @@ two stand-ins from `site/run/`: hard links on an in-memory disk and HTTP through
 GitHub Pages publishes `main` by itself. Vercel does not: run `vercel link --project fieldwork-plugins`,
 then `vercel deploy --prod`. The samples and their licences are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+If Fieldwork is useful to you, you can [support this project](https://fortunexbt.com/support).
 
 ## Licence
 
