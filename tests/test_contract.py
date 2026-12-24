@@ -1,5 +1,7 @@
 """Drive every plugin the way an agent would, and check the promises they share."""
+import ast
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -126,6 +128,18 @@ class ContractTests(unittest.TestCase):
             self.assertEqual((code, report["verdict"]), (3, "broken"), f"{plugin['id']} {field}")
             return
         self.fail("there was no number to change")
+
+    def test_only_cad_rescue_needs_a_package(self):
+        for plugin in PLUGINS:
+            allowed, scripts = {"ezdxf"} if plugin["id"] == "cad-rescue" else set(), folder(plugin) / "scripts"
+            self.assertEqual((folder(plugin) / "requirements.txt").exists(), bool(allowed), plugin["id"])
+            for file in scripts.rglob("*.py"):
+                for node in ast.walk(ast.parse(file.read_text())):
+                    names = [name.name for name in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) else []
+                    for name in names:
+                        self.assertIn(name.split(".")[0], sys.stdlib_module_names | allowed, f"{file.name} imports {name}")
+            for name in re.findall(r"""^import\s(?:[^"';]*\sfrom\s*)?["']([^"']+)|\bimport\(\s*["']([^"']+)""", (scripts / "check.mjs").read_text(), re.M):
+                self.assertRegex("".join(name), r"^(node:|\./)", f"{plugin['id']} check.mjs")
 
     @staticmethod
     def has_ezdxf() -> bool:
