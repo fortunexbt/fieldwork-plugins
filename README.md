@@ -106,7 +106,8 @@ The answers you see first on the site were recorded with `scripts/record_demos.p
 says so until its own run replaces them. In the browser the tools run unmodified in Pyodide with
 two stand-ins from `site/run/`: hard links on an in-memory disk and HTTP through the browser.
 
-Vercel builds the site from `main`. The samples and their licences are in
+GitHub Pages publishes `main` by itself. Vercel does not: run `vercel link --project fieldwork-plugins`,
+then `vercel deploy --prod`. The samples and their licences are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Licence
