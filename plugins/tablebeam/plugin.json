@@ -1,10 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tablebeam",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Inspect CSV files and answer aggregate, filter and grouping questions with exact decimal arithmetic. Keep long identifiers and raw values intact, inspect the source rows behind an answer, and export reusable results. Calculation runs locally in the execution environment; it does not call an AI provider.",
   "author": {
-    "name": "Fortune",
+    "name": "fortunexbt",
     "url": "https://github.com/fortunexbt/fieldwork-plugins"
   },
   "homepage": "https://fortunexbt.github.io/fieldwork-plugins/#tablebeam",
@@ -22,7 +22,7 @@
         "displayName": "Tablebeam",
         "shortDescription": "Exact answers. Source rows.",
         "longDescription": "Inspect CSV files and answer aggregate, filter and grouping questions with exact decimal arithmetic. Keep long identifiers and raw values intact, inspect the source rows behind an answer, and export reusable results. Calculation runs locally in the execution environment; it does not call an AI provider.",
-        "developerName": "Fortune",
+        "developerName": "fortunexbt",
         "category": "Data & Analytics",
         "capabilities": [
           "Profile CSV files",
@@ -38,7 +38,7 @@
           "Group this CSV by category without rounding away precision.",
           "Check this CSV for missing values and ambiguous numeric columns."
         ],
-        "brandColor": "#325AA0",
+        "brandColor": "#14263A",
         "composerIcon": "./assets/icon.svg",
         "logo": "./assets/icon.svg"
       },

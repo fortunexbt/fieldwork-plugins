@@ -1,9 +1,9 @@
 {
   "name": "shipproof",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compare expected release assets and content markers with a supplied live URL. Report matches, stale bytes, missing resources and checks that could not be completed. Prepare a repository handoff with revision and working-tree evidence. HTTP verification does not claim visual or full user-flow validation.",
   "author": {
-    "name": "Fortune",
+    "name": "fortunexbt",
     "url": "https://github.com/fortunexbt/fieldwork-plugins"
   },
   "homepage": "https://fortunexbt.github.io/fieldwork-plugins/#shipproof",
@@ -20,7 +20,7 @@
     "displayName": "ShipProof",
     "shortDescription": "Check what actually shipped",
     "longDescription": "Compare expected release assets and content markers with a supplied live URL. Report matches, stale bytes, missing resources and checks that could not be completed. Prepare a repository handoff with revision and working-tree evidence. HTTP verification does not claim visual or full user-flow validation.",
-    "developerName": "Fortune",
+    "developerName": "fortunexbt",
     "category": "Developer Tools",
     "capabilities": [
       "Verify served assets",
@@ -36,7 +36,7 @@
       "Compare the live JavaScript file with my expected SHA-256.",
       "Create a handoff for this repository without exporting secrets."
     ],
-    "brandColor": "#67519B",
+    "brandColor": "#14263A",
     "composerIcon": "./assets/icon.svg",
     "logo": "./assets/icon.svg"
   }

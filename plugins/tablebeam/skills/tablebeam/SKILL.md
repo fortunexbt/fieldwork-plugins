@@ -35,7 +35,7 @@ python3 scripts/tablebeam.py query ./sales.csv \
   --export ./sales-by-status.csv --export-format csv --preview
 ```
 
-Review the JSON result rows and planned export byte count and SHA-256, then repeat the command without `--preview` to create the file. The command returns one JSON envelope on stdout. It includes exact results, source-row coverage ranges, and explicit preview counts. Data-row IDs start at 1 after the header and skip blank physical records; source line ranges are inclusive. Raw row queries and grouped tables show at most 50 rows or groups, and coverage previews show at most 100 ranges; the `preview` and `ranges_truncated` fields say when output is shortened. The query still evaluates every matching record. CSV exports contain all matching raw rows or all aggregate groups. JSON exports contain all raw result rows or all groups with exact source row IDs and full coverage ranges. The export is created only at the requested path, never overwrites an existing file, and returns a byte count and SHA-256 receipt after verifying the saved bytes. Use `--export-format json` when the downstream reader must retain the full evidence structure and exact average fraction.
+Review the JSON result rows and planned export byte count and SHA-256, then repeat the command without `--preview` to create the file.  It includes exact results, source-row coverage ranges, and explicit preview counts. Data-row IDs start at 1 after the header and skip blank physical records; source line ranges are inclusive. Raw row queries and grouped tables show at most 50 rows or groups, and coverage previews show at most 100 ranges; the `preview` and `ranges_truncated` fields say when output is shortened. The query still evaluates every matching record. CSV exports contain all matching raw rows or all aggregate groups. JSON exports contain all raw result rows or all groups with exact source row IDs and full coverage ranges. The export is created only at the requested path, never overwrites an existing file, and returns a byte count and SHA-256 receipt after verifying the saved bytes. Use `--export-format json` when the downstream reader must retain the full evidence structure and exact average fraction.
 
 Supported query fields are:
 
@@ -48,3 +48,33 @@ CSV cells remain strings in the evidence, so values such as `9007199254740993` a
 The default delimiter detector checks comma, semicolon, tab, and pipe. An ambiguous multi-column choice is reported as `needs_attention`; specify the delimiter to resolve it. A single-column fallback is marked low-confidence because its delimiter has no effect. Empty or duplicate headers also return `needs_attention` and block name-based queries. Short records are padded with missing cells and extra cells remain visible in row evidence; both are reported. Malformed quoting, invalid decoding, or a non-decimal value used in arithmetic returns an error envelope and nonzero exit status.
 
 The CLI uses Python 3.11+ and the standard library only. CSV exports are UTF-8 with a BOM. Formula-like headers and values are prefixed with an apostrophe in the exported CSV. The raw values remain unchanged in the source and in the JSON response; the response reports how many CSV cells were escaped. Supported inputs are delimited text CSV files up to 100 MiB and 250,000 data rows. Numeric tokens use dot-decimal syntax and are limited to 4,000 significant digits and exponent magnitude 10,000. The tool does not read Excel workbooks, infer locale-specific decimal commas, repair source files, or traverse directories.
+
+<!-- answers: written by scripts/sync_contract.py -->
+## Read the answer, then check it
+
+Add `--json` to print one JSON envelope on stdout. Without it the command prints a
+short report. `--explain` adds the main claims, each with the place in `data` it comes
+from and why it holds. `--schema` prints the JSON Schema of the envelope.
+
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `ok` | Finished, nothing to decide. |
+| 3 | `needs_attention` | Finished, and something needs a decision. This is not a crash: read `summary` and `warnings`. |
+| 1 | `error` | Could not finish. |
+| 2 | `error` | The arguments were wrong. |
+
+Before reporting a number, save the answer and let the second program read it. It is
+written in another language, shares no code with the tool, and works the values out
+again from the same file. Put the sentence you are about to send after `--says`: every
+number in it has to be a number in the checked answer.
+
+```sh
+python3 scripts/tablebeam.py query table.csv --spec query.json --json --explain > answer.json
+node scripts/check.mjs answer.json --says "342 of 344 rows matched."
+```
+
+Exit 0 means every checked value holds, 3 means something is wrong, and 1 means it
+could not check. After a 3, report what it found instead of the number. It also lists
+the fields it cannot check; do not call those verified. It needs Node 20 or later. If
+Node is missing, say the answer was not checked. It covers `profile` and `query`.
+<!-- end answers -->

@@ -30,7 +30,7 @@ class TablebeamCliTests(unittest.TestCase):
 
     def run_cli(self, *args: str) -> tuple[subprocess.CompletedProcess[str], dict]:
         completed = subprocess.run(
-            [sys.executable, str(CLI), *map(str, args)],
+            [sys.executable, str(CLI), "--json", *map(str, args)],
             text=True,
             capture_output=True,
             check=False,
@@ -39,7 +39,7 @@ class TablebeamCliTests(unittest.TestCase):
             envelope = json.loads(completed.stdout)
         except json.JSONDecodeError as exc:
             self.fail(f"CLI did not return a JSON envelope: {completed.stdout!r}; stderr={completed.stderr!r}; {exc}")
-        self.assertEqual(envelope.get("schema_version"), 1)
+        self.assertEqual(envelope.get("schema_version"), 2)
         self.assertEqual(envelope.get("tool"), "tablebeam")
         return completed, envelope
 
@@ -105,7 +105,7 @@ class TablebeamCliTests(unittest.TestCase):
             'name,comment,amount\n"Zoë, Li","said ""ciao"" ☕",1.25\nNina,plain,\nKai,short\n',
         )
         completed, envelope = self.run_cli("profile", str(source))
-        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
         data = envelope["data"]
         self.assertEqual(data["profile"]["row_count"], 3)
         self.assertEqual(data["delimiter"], ",")
@@ -301,7 +301,7 @@ class TablebeamCliTests(unittest.TestCase):
     def test_duplicate_headers_complete_inspection_with_attention_and_block_query(self) -> None:
         source = self.write_csv("duplicate.csv", "value,value\n1,2\n")
         completed, profile = self.run_cli("profile", str(source))
-        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
         self.assertEqual(profile["status"], "needs_attention")
         self.assertIn("duplicate_headers", {warning["code"] for warning in profile["warnings"]})
         queried, error = self.query(source, {"aggregate": {"op": "count"}})

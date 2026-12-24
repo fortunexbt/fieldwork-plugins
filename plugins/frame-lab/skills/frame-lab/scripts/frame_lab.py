@@ -4,23 +4,28 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import csv
 import hashlib
+import heapq
 import html
+import io
 import json
 import math
 import os
 import platform
+import random
 import re
 import shutil
 import statistics
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
 
 TOOL = "frame-lab"
-SCHEMA_VERSION = 1
+TOOL_VERSION = "0.2.0"
 MAX_CAPTURE_ROWS = 500_000
 TAIL_SAMPLE_MINIMUM = 10_000
 P95_SAMPLE_MINIMUM = 1_000
@@ -59,6 +64,211 @@ REPORT_FPS_SERIES = (
 )
 
 
+# --- contract: written by scripts/sync_contract.py, edit scripts/contract_block.py ---
+class Contract:
+    """One run of one Fieldwork tool: the same flags in, the same envelope out.
+
+    Every tool accepts --json, --explain, --schema and --version in any position,
+    returns one of the exit codes below, and records which bytes it read.
+    """
+
+    VERSION = 2
+    EXIT_CODES = {"ok": 0, "error": 1, "usage": 2, "needs_attention": 3, "cancelled": 130}
+    FLAGS = {"--json", "--explain"}
+
+    def __init__(self, tool, version, commands):
+        self.tool = tool
+        self.version = version
+        self.commands = commands
+        self.as_json = False
+        self.explaining = False
+        self.command = None
+        self.argv = []
+        self.inputs = []
+        self.reasons = []
+
+    def begin(self, argv=None):
+        """Take the contract's own flags out of argv and return the rest."""
+        self.argv = list(sys.argv[1:] if argv is None else argv)
+        self.as_json = self.explaining = False
+        self.inputs, self.reasons = [], []
+        rest = [value for value in self.argv if value not in self.FLAGS]
+        self.as_json = "--json" in self.argv
+        self.explaining = "--explain" in self.argv
+        self.command = next((value for value in rest if value in self.commands), None)
+        if "--schema" in rest:
+            print(json.dumps(self.schema(), indent=2))
+            raise SystemExit(0)
+        if "--version" in rest:
+            print(f"{self.tool} {self.version}")
+            raise SystemExit(0)
+        return rest
+
+    def parser(self, **options):
+        contract = self
+
+        class Parser(argparse.ArgumentParser):
+            def error(self, message):
+                self.print_usage(sys.stderr)
+                raise SystemExit(contract.finish(
+                    "error", "The command arguments are incomplete or invalid.",
+                    {"error_code": "invalid_arguments", "reason": message}))
+
+        options.setdefault("prog", self.tool)
+        options.setdefault("epilog", (
+            "Every command also takes --json (one machine-readable envelope), --explain (why each "
+            "number is what it is), --schema and --version. Exit codes: 0 ok, 1 the operation failed, "
+            "2 bad arguments, 3 finished and something needs a decision."))
+        return Parser(**options)
+
+    def read(self, path, content=None):
+        """Record the exact bytes behind an answer."""
+        path = Path(path)
+        digest = hashlib.sha256()
+        if content is None:
+            size = 0
+            with path.open("rb") as stream:
+                while chunk := stream.read(1 << 20):
+                    digest.update(chunk)
+                    size += len(chunk)
+        else:
+            digest.update(content)
+            size = len(content)
+        record = {"name": path.name, "bytes": size, "sha256": digest.hexdigest()}
+        if record not in self.inputs:
+            self.inputs.append(record)
+        return record
+
+    def because(self, claim, at, why):
+        """Tie one plain sentence to the field that backs it (a dotted path into data)."""
+        self.reasons.append({"claim": claim, "at": at, "why": why})
+
+    def envelope(self, status, summary, data=None, artifacts=None, warnings=None):
+        data = data or {}
+        code = self.EXIT_CODES[status]
+        if status == "error":
+            data.setdefault("error_code", "operation_failed")
+            code = {"invalid_arguments": 2, "invalid_input": 2, "cancelled": 130}.get(data["error_code"], 1)
+        try:
+            tool_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        except OSError:
+            tool_hash = None
+        return {
+            "schema_version": self.VERSION,
+            "tool": self.tool,
+            "command": self.command,
+            "status": status,
+            "exit_code": code,
+            "summary": summary,
+            "data": data,
+            "explain": list(self.reasons) if self.explaining else None,
+            "artifacts": artifacts or [],
+            "warnings": [item if isinstance(item, dict) else {"code": "notice", "message": item} for item in warnings or []],
+            "provenance": {
+                "tool_version": self.version,
+                "tool_sha256": tool_hash,
+                "python": sys.version.split()[0],
+                "arguments": list(self.argv),
+                "inputs": list(self.inputs),
+            },
+        }
+
+    def emit(self, envelope):
+        """Print an envelope and return its exit code."""
+        for artifact in envelope["artifacts"]:
+            path = Path(artifact["path"])
+            if "sha256" not in artifact and path.is_file():
+                content = path.read_bytes()
+                artifact.update(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+        print(json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+              if self.as_json else self.text(envelope))
+        return envelope["exit_code"]
+
+    def finish(self, status, summary, data=None, artifacts=None, warnings=None):
+        return self.emit(self.envelope(status, summary, data, artifacts, warnings))
+
+    @staticmethod
+    def text(envelope):
+        lines = [f"{envelope['status'].replace('_', ' ')}: {envelope['summary']}"]
+        if envelope["status"] == "error":
+            lines.append(f"  code: {envelope['data'].get('error_code')}")
+            lines.extend(f"  {key}: {envelope['data'][key]}" for key in ("reason", "recommendation") if envelope["data"].get(key))
+        for reason in envelope["explain"] or []:
+            lines.append(f"  {reason['claim']}")
+            lines.append(f"      {reason['why']} [data.{reason['at']}]")
+        lines.extend(f"  warning, {item.get('code')}: {item.get('message')}" for item in envelope["warnings"])
+        lines.extend(f"  wrote {item['path']}" for item in envelope["artifacts"])
+        source = envelope["provenance"]
+        lines.extend(f"  read {item['name']}, {item['bytes']:,} bytes, sha256 {item['sha256'][:12]}" for item in source["inputs"])
+        lines.append(f"  {envelope['tool']} {source['tool_version']}, exit {envelope['exit_code']}; add --json for every field")
+        return "\n".join(lines)
+
+    def schema(self):
+        text, integer = {"type": "string"}, {"type": "integer", "minimum": 0}
+        sha = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        done = {"properties": {"status": {"enum": ["ok", "needs_attention"]}}}
+
+        def record(required, **properties):
+            return {"type": "object", "required": required, "properties": properties, "additionalProperties": False}
+
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": f"{self.tool} result envelope",
+            **record(
+                ["schema_version", "tool", "command", "status", "exit_code", "summary", "data",
+                 "explain", "artifacts", "warnings", "provenance"],
+                schema_version={"const": self.VERSION},
+                tool={"const": self.tool},
+                command={"enum": [*self.commands, None]},
+                status={"enum": ["ok", "needs_attention", "error"]},
+                exit_code={"enum": sorted(self.EXIT_CODES.values())},
+                summary={"type": "string", "minLength": 1},
+                data={"type": "object"},
+                explain={"oneOf": [{"type": "null"}, {"type": "array", "items": record(
+                    ["claim", "at", "why"], claim=text, at=text, why=text)}]},
+                artifacts={"type": "array", "items": record(
+                    ["path", "label", "media_type"], path=text, label=text, media_type=text, bytes=integer, sha256=sha)},
+                warnings={"type": "array", "items": {
+                    "type": "object", "required": ["code", "message"], "properties": {"code": text, "message": text}}},
+                provenance=record(
+                    ["tool_version", "tool_sha256", "python", "arguments", "inputs"],
+                    tool_version=text, tool_sha256={"oneOf": [sha, {"type": "null"}]}, python=text,
+                    arguments={"type": "array", "items": text},
+                    inputs={"type": "array", "items": record(["name", "bytes", "sha256"], name=text, bytes=integer, sha256=sha)}),
+            ),
+            "allOf": [
+                {"if": {"properties": {"status": {"const": "ok"}}}, "then": {"properties": {"exit_code": {"const": 0}}}},
+                {"if": {"properties": {"status": {"const": "needs_attention"}}}, "then": {"properties": {"exit_code": {"const": 3}}}},
+                {"if": {"properties": {"status": {"const": "error"}}}, "then": {"properties": {
+                    "exit_code": {"enum": [1, 2, 130]}, "data": {"required": ["error_code"]}}}},
+                *({"if": {"allOf": [{"properties": {"command": {"const": name}}}, done]},
+                   "then": {"properties": {"data": {"required": list(fields)}}}}
+                  for name, fields in self.commands.items()),
+            ],
+        }
+# --- end contract ---
+
+contract = Contract(TOOL, TOOL_VERSION, {
+    "measure": ("source", "frame_intervals", "average_fps", "lows", "stutter", "budgets", "histogram"),
+    "doctor": ("setup_ready", "findings"),
+    "inspect": ("run", "valid", "invalid_reasons", "frame_intervals", "average_fps"),
+    "compare": ("comparable", "runs", "incompatibilities", "preferred_run"),
+    "export": ("plan",),
+})
+
+# Column names that hold one frame time per row, with the factor that turns them into milliseconds.
+FRAME_COLUMNS = {
+    "interval_ns": 1e-6,          # Minecraft Frame Bench
+    "msbetweenpresents": 1.0,     # PresentMon 1.x and CapFrameX
+    "frametime": 1.0,             # PresentMon 2.x, MangoHud
+    "frametime_ms": 1.0,
+    "frame_time_ms": 1.0,
+    "ms": 1.0,
+}
+REFRESH_RATES = (60, 90, 120, 144, 240)
+BOOTSTRAP_ROUNDS = 300
+
+
 class LabError(Exception):
     """Expected execution error that can be returned without a traceback."""
 
@@ -72,8 +282,9 @@ def _reject_json_constant(value: str) -> None:
 
 
 def _load_json(path: Path) -> Any:
-    with path.open("r", encoding="utf-8") as stream:
-        return json.load(stream, parse_constant=_reject_json_constant)
+    raw = path.read_bytes()
+    contract.read(path, raw)
+    return json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
 
 
 def _json_key(value: Any) -> str:
@@ -101,7 +312,9 @@ def _read_key_values(path: Path, label: str, invalid: list[str]) -> dict[str, st
         return None
     values: dict[str, str] = {}
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        raw = path.read_bytes()
+        contract.read(path, raw)
+        lines = raw.decode("utf-8").splitlines()
     except (OSError, UnicodeError):
         invalid.append(f"Could not read the {label} sidecar as UTF-8 text.")
         return None
@@ -161,6 +374,7 @@ def _load_intervals(path: Path, invalid: list[str]) -> tuple[list[int], int, int
     row_count = 0
     last_nano: int | None = None
     try:
+        contract.read(path)
         with path.open("r", encoding="utf-8", newline="") as stream:
             reader = csv.DictReader(stream)
             fieldnames = reader.fieldnames or []
@@ -339,6 +553,248 @@ def _route_signature(route: dict[str, Any] | None) -> dict[str, Any] | None:
             else:
                 signature["initial_position"] = first
     return signature
+
+
+def read_frame_log(path: Path) -> tuple[list[float], dict[str, Any]]:
+    """Read frame times in milliseconds from any common frame log."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise LabError("frames_unreadable", "The frame log could not be read.") from exc
+    if len(raw) > 200 * 1024 * 1024:
+        raise LabError("frames_too_large", "The frame log exceeds the 200 MiB limit.")
+    contract.read(path, raw)
+    try:
+        rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))
+    except (UnicodeError, csv.Error) as exc:
+        raise LabError("frames_unreadable", "The frame log is not UTF-8 CSV text.") from exc
+
+    header = column = None
+    for index, row in enumerate(rows[:30]):
+        names = [cell.strip().lower() for cell in row]
+        column = next((names.index(name) for name in FRAME_COLUMNS if name in names), None)
+        if column is not None:
+            header = index
+            break
+    if column is None:
+        if rows and all(len(row) <= 1 for row in rows):
+            header, column, name, factor = -1, 0, None, 1.0
+        else:
+            raise LabError("frames_column_missing", "No frame-time column was found. Expected one of: " + ", ".join(FRAME_COLUMNS) + ".")
+    else:
+        name = rows[header][column].strip()
+        factor = FRAME_COLUMNS[name.lower()]
+    body = rows[header + 1:]
+
+    # PresentMon logs every process on the machine; keep the one that presented most.
+    application = None
+    names = [cell.strip().lower() for cell in rows[header]] if header >= 0 else []
+    if "application" in names:
+        position = names.index("application")
+        counts: dict[str, int] = {}
+        for row in body:
+            if len(row) > position:
+                counts[row[position]] = counts.get(row[position], 0) + 1
+        if counts:
+            application = max(counts, key=lambda value: counts[value])
+            body = [row for row in body if len(row) > position and row[position] == application]
+
+    values: list[float] = []
+    dropped = 0
+    for index, row in enumerate(body):
+        try:
+            value = float(row[column]) * factor
+        except (IndexError, ValueError):
+            dropped += bool(row)
+            continue
+        if math.isfinite(value) and value > 0:
+            values.append(value)
+        elif index:  # A zero in the first row is the harness anchor, not a frame.
+            dropped += 1
+    if not values:
+        raise LabError("frames_empty", "The frame log has no positive frame times.")
+    unit = "milliseconds" if factor == 1.0 else "nanoseconds"
+    if factor == 1.0 and statistics.median(values) > 1000:
+        values = [value / 1000 for value in values]
+        unit = "microseconds"
+    return values, {"file": path.name, "column": name, "unit": unit, "application": application,
+                    "rows_dropped": dropped, "format": "one value per line" if header < 0 else "csv"}
+
+
+def _slowest_mean_fps(ordered: list[float], share: float) -> float:
+    count = math.ceil(len(ordered) * share)
+    return 1000.0 / statistics.fmean(ordered[-count:])
+
+
+def _low_figures(ordered: list[float]) -> dict[str, float | None]:
+    """The three figures different tools all publish as "1% low". They are not interchangeable."""
+    if len(ordered) < TAIL_SAMPLE_MINIMUM / 10:
+        return {"slowest_mean_fps": None, "percentile_fps": None, "integral_fps": None}
+    budget, spent, integral = sum(ordered) * 0.01, 0.0, ordered[-1]
+    for value in reversed(ordered):
+        spent += value
+        integral = value
+        if spent >= budget:
+            break
+    return {
+        "slowest_mean_fps": round(_slowest_mean_fps(ordered, 0.01), 3),
+        "percentile_fps": round(1000.0 / ordered[math.ceil(0.99 * len(ordered)) - 1], 3),
+        "integral_fps": round(1000.0 / integral, 3),
+    }
+
+
+def _bootstrap(series: list[list[float]]) -> list[list[tuple[float, float]]]:
+    """Resample whole blocks of frames, because neighbouring frames are not independent.
+
+    Returns, for each run, (average FPS, slowest 1% FPS) for every round.
+    """
+    generator = random.Random(1_000_003)
+    results = []
+    for values in series:
+        size = max(50, math.ceil(len(values) / 40))
+        blocks = [values[start:start + size] for start in range(0, len(values), size)]
+        keep = math.ceil(len(values) * 0.011) + 1
+        tops = [heapq.nlargest(keep, block) for block in blocks]
+        sums = [(sum(block), len(block)) for block in blocks]
+        rounds = []
+        for _ in range(BOOTSTRAP_ROUNDS):
+            chosen = [generator.randrange(len(blocks)) for _ in blocks]
+            total = sum(sums[index][0] for index in chosen)
+            count = sum(sums[index][1] for index in chosen)
+            slow = heapq.nlargest(math.ceil(count * 0.01), [value for index in chosen for value in tops[index]])
+            rounds.append((1000.0 * count / total, 1000.0 / statistics.fmean(slow)))
+        results.append(rounds)
+    return results
+
+
+def _interval(values: list[float]) -> list[float]:
+    ordered = sorted(values)
+    return [round(ordered[int(len(ordered) * 0.025)], 3), round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.975))], 3)]
+
+
+def _stutter(values: list[float], starts: list[float]) -> dict[str, Any]:
+    """Find frames that broke the local rhythm, instead of counting frames over a fixed line.
+
+    A stutter takes at least twice the median of the 31 frames around it and at least
+    4 ms longer. Stutters within 100 ms of each other count as one event.
+    """
+    half = 15
+    window = sorted(values[:half])
+    events: list[dict[str, Any]] = []
+    frames = 0
+    lost = 0.0
+    for index, value in enumerate(values):
+        if index + half < len(values):
+            bisect.insort(window, values[index + half])
+        if index - half - 1 >= 0:
+            window.pop(bisect.bisect_left(window, values[index - half - 1]))
+        local = window[len(window) // 2]
+        if value < 2 * local or value - local < 4:
+            continue
+        frames += 1
+        lost += value - local
+        event = {"frame": index, "at_seconds": round(starts[index] / 1000, 3), "ms": round(value, 3), "local_median_ms": round(local, 3)}
+        if events and event["at_seconds"] - events[-1]["last"] < 0.1:
+            events[-1]["last"] = event["at_seconds"]
+            if value > events[-1]["ms"]:
+                events[-1].update(event)
+        else:
+            events.append({**event, "last": event["at_seconds"]})
+    gaps = [b["at_seconds"] - a["at_seconds"] for a, b in zip(events, events[1:])]
+    rhythm = None
+    if len(gaps) >= 5:
+        middle = statistics.median(gaps)
+        spread = statistics.median(abs(gap - middle) for gap in gaps)
+        rhythm = {"median_gap_seconds": round(middle, 3), "spread_seconds": round(spread, 3), "regular": spread < 0.15 * middle}
+    for event in events:
+        del event["last"]
+    minutes = sum(values) / 60_000
+    return {"events": len(events), "frames": frames, "events_per_minute": round(len(events) / minutes, 2),
+            "lost_ms": round(lost, 3), "rhythm": rhythm, "worst": sorted(events, key=lambda item: -item["ms"])[:12]}
+
+
+def measure_frames(values: list[float], source: dict[str, Any], trace: int | None = None) -> dict[str, Any]:
+    """Describe one frame log: its tail, its stutters and how much of it misses each refresh budget."""
+    ordered = sorted(values)
+    starts, clock = [], 0.0
+    for value in values:
+        starts.append(clock)
+        clock += value
+    bins: dict[int, int] = {}
+    for value in values:
+        slot = math.floor(8 * math.log2(value))
+        bins[slot] = bins.get(slot, 0) + 1
+    enough = len(values) >= TAIL_SAMPLE_MINIMUM / 10
+    data: dict[str, Any] = {
+        "source": source, "frame_intervals": len(values), "seconds": round(clock / 1000, 3),
+        "average_fps": round(1000 * len(values) / clock, 3),
+        "median_ms": round(statistics.median(ordered), 4),
+        "p95_ms": round(ordered[math.ceil(0.95 * len(ordered)) - 1], 4),
+        "p99_ms": round(ordered[math.ceil(0.99 * len(ordered)) - 1], 4) if enough else None,
+        "p999_ms": round(ordered[math.ceil(0.999 * len(ordered)) - 1], 4) if len(values) >= TAIL_SAMPLE_MINIMUM else None,
+        "slowest_ms": round(ordered[-1], 4),
+        "lows": _low_figures(ordered),
+        "stutter": _stutter(values, starts),
+        "budgets": [{"hz": hz, "budget_ms": round(1000 / hz, 4),
+                     "frames_over": len(ordered) - bisect.bisect_right(ordered, 1000 / hz),
+                     "time_over_share": round(sum(ordered[bisect.bisect_right(ordered, 1000 / hz):]) / clock, 5)} for hz in REFRESH_RATES],
+        "histogram": [{"from_ms": round(2 ** (slot / 8), 4), "to_ms": round(2 ** ((slot + 1) / 8), 4), "frames": bins[slot]} for slot in sorted(bins)],
+    }
+    if trace:
+        step = len(values) / trace
+        data["trace"] = []
+        for index in range(min(trace, len(values))):
+            low = int(index * step) if step > 1 else index
+            high = max(low + 1, int((index + 1) * step)) if step > 1 else index + 1
+            chunk = values[low:high]
+            data["trace"].append([round(starts[low] / 1000, 4), round(statistics.median(chunk), 3), round(max(chunk), 3)])
+    return data
+
+
+def measure_command(args: argparse.Namespace) -> int:
+    values, source = read_frame_log(args.frames)
+    data = measure_frames(values, source, args.trace)
+    warnings: list[dict[str, str]] = []
+    enough = len(values) >= TAIL_SAMPLE_MINIMUM / 10
+    if source["rows_dropped"]:
+        warnings.append({"code": "rows_dropped", "message": f"{source['rows_dropped']} rows had no usable frame time and were left out."})
+    if len(values) < TAIL_SAMPLE_MINIMUM:
+        warnings.append({"code": "short_tail", "message": f"The slowest 1% is only {math.ceil(len(values) * 0.01)} frames. Record at least 10,000 for a steady figure."})
+    series = [values]
+    if args.against:
+        other, other_source = read_frame_log(args.against)
+        data["against"] = measure_frames(other, other_source, args.trace)
+        series.append(other)
+        warnings.append({"code": "conditions_unknown", "message": "Two frame logs do not say whether the scene, settings and machine matched. The interval covers noise inside these recordings only."})
+    if enough and all(len(item) >= TAIL_SAMPLE_MINIMUM / 10 for item in series):
+        rounds = _bootstrap(series)
+        data["uncertainty"] = {
+            "method": f"{BOOTSTRAP_ROUNDS} block-bootstrap rounds, 95% interval, fixed seed",
+            "average_fps": _interval([item[0] for item in rounds[0]]),
+            "slowest_mean_fps": _interval([item[1] for item in rounds[0]]),
+        }
+        contract.because(f"The slowest 1% averages {data['lows']['slowest_mean_fps']:.1f} FPS, and a repeat could land from {data['uncertainty']['slowest_mean_fps'][0]:.1f} to {data['uncertainty']['slowest_mean_fps'][1]:.1f}.",
+                         "uncertainty.slowest_mean_fps", "Whole blocks of consecutive frames were resampled, because one slow frame tends to bring its neighbours.")
+    if args.against and "uncertainty" in data:
+        delta = {}
+        for name, position in (("average_fps", 0), ("slowest_mean_fps", 1)):
+            span = _interval([b[position] - a[position] for a, b in zip(*rounds)])
+            first = data["average_fps"] if position == 0 else data["lows"]["slowest_mean_fps"]
+            second = data["against"]["average_fps"] if position == 0 else data["against"]["lows"]["slowest_mean_fps"]
+            delta[name] = {"change": round(second - first, 3), "interval": span, "separable": not span[0] <= 0 <= span[1]}
+        data["difference"] = delta
+        verdict = delta["slowest_mean_fps"]
+        contract.because(f"The second log's slowest 1% differs by {verdict['change']:+.1f} FPS, which these recordings {'can' if verdict['separable'] else 'cannot'} tell apart from noise.",
+                         "difference.slowest_mean_fps.separable", "The two are separable only when the 95% interval of the difference leaves out zero.")
+    figures = [value for value in data["lows"].values() if value is not None]
+    if figures:
+        contract.because(f"\"1% low\" is anywhere from {min(figures):.1f} to {max(figures):.1f} FPS on this one log.", "lows",
+                         "Tools publish three different figures under that name: the mean of the slowest 1% of frames, the 99th percentile frame, and the frame where the slowest 1% of time ends.")
+    contract.because(f"{data['stutter']['events']} stutters cost {data['stutter']['lost_ms']:.0f} ms.", "stutter.lost_ms",
+                     "A stutter takes at least twice the median of the 31 frames around it and at least 4 ms longer. The cost is the time above that local median.")
+    summary = f"{len(values):,} frames over {data['seconds']:.1f} s at {data['average_fps']:.1f} FPS average"
+    summary += f"; the slowest 1% averages {data['lows']['slowest_mean_fps']:.1f} FPS." if figures else "; too few frames to describe the slowest 1%."
+    return contract.finish("ok" if enough else "needs_attention", summary, data, warnings=warnings)
 
 
 def inspect_capture(evidence_dir: Path | str, run_id: str) -> dict[str, Any]:
@@ -1134,29 +1590,16 @@ def export_report(
     return {"status": "ok", "plan": plan, "receipt": receipt, "media_type": media_type}
 
 
-def _envelope(
-    status: str,
-    summary: str,
-    data: dict[str, Any],
-    artifacts: list[dict[str, str]] | None = None,
-    warnings: list[str] | None = None,
-) -> dict[str, Any]:
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "tool": TOOL,
-        "status": status,
-        "summary": summary,
-        "data": data,
-        "artifacts": artifacts or [],
-        "warnings": warnings or [],
-    }
-
-
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = contract.parser(
         description="Inspect Minecraft CPU frame-production captures and compare compatible runs."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    measure = subparsers.add_parser("measure", help="measure any frame log: PresentMon, CapFrameX, MangoHud, Frame Bench or one time per line")
+    measure.add_argument("--frames", type=Path, required=True, help="the frame log to measure")
+    measure.add_argument("--against", type=Path, help="a second log; reports whether the difference is larger than the noise inside the two")
+    measure.add_argument("--trace", type=int, choices=range(10, 5001), metavar="10..5000", help="also return this many [seconds, median ms, slowest ms] points for plotting")
 
     doctor = subparsers.add_parser("doctor", help="diagnose explicit Prism and Minecraft paths without launching the game")
     doctor.add_argument("--game-dir", type=Path, required=True, help="exact instance .minecraft directory")
@@ -1183,43 +1626,41 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(contract.begin(argv))
     try:
+        if args.command == "measure":
+            return measure_command(args)
         if args.command == "doctor":
             data = diagnose_setup(args.game_dir, args.prism_dir, args.jdk, args.asm)
-            status = "ok" if data["setup_ready"] else "needs_attention"
-            summary = "The selected paths meet the checked capture prerequisites." if data["setup_ready"] else "Capture setup needs attention; see the path and dependency checks."
-            result = _envelope(status, summary, data, warnings=data["findings"])
-        elif args.command == "inspect":
+            ready = data["setup_ready"]
+            summary = "The selected paths meet the checked capture prerequisites." if ready else "Capture setup needs attention; see the path and dependency checks."
+            return contract.finish("ok" if ready else "needs_attention", summary, data, warnings=data["findings"])
+        if args.command == "inspect":
             data = inspect_capture(args.evidence_dir, args.run)
+            for position, reason in enumerate(data["invalid_reasons"]):
+                contract.because(reason, f"invalid_reasons[{position}]", "A capture is ranked only when every sidecar the harness writes is present and consistent.")
             status = "ok" if data["valid"] and data["p99_ms"] is not None else "needs_attention"
-            result = _envelope(status, data["summary"], _public_inspection(data), warnings=data["warnings"])
-        elif args.command == "compare":
+            return contract.finish(status, data["summary"], _public_inspection(data), warnings=data["warnings"])
+        if args.command == "compare":
             if len(args.runs) < 2:
                 parser.error("compare requires at least two --runs values")
             data = compare_captures(args.evidence_dir, args.runs)
-            result = _envelope(data["status"], "Capture comparison completed." if data["comparable"] else "Captures cannot be compared fairly with the available evidence.", data, warnings=data["warnings"])
-        else:
-            data = export_report(args.evidence_dir, args.runs, args.output, args.format, dry_run=args.dry_run)
-            artifacts = []
-            if data["receipt"]:
-                artifacts.append({"path": data["receipt"]["path"], "label": "Portable Minecraft frame report", "media_type": data["media_type"]})
-            summary = "Report plan previewed; no file was written." if args.dry_run else "Portable report created with an input-preservation receipt."
-            result = _envelope("ok", summary, data, artifacts=artifacts)
-        print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
-        return 0
+            for position, reason in enumerate(data["incompatibilities"]):
+                contract.because(reason, f"incompatibilities[{position}]", "Runs are ranked only when nothing but the candidate changed.")
+            summary = "Capture comparison completed." if data["comparable"] else "Captures cannot be compared fairly with the available evidence."
+            return contract.finish(data["status"], summary, data, warnings=data["warnings"])
+        data = export_report(args.evidence_dir, args.runs, args.output, args.format, dry_run=args.dry_run)
+        artifacts = []
+        if data["receipt"]:
+            artifacts.append({"path": data["receipt"]["path"], "label": "Portable Minecraft frame report", "media_type": data["media_type"]})
+        summary = "Report plan previewed; no file was written." if args.dry_run else "Portable report created with an input-preservation receipt."
+        return contract.finish("ok", summary, data, artifacts)
     except LabError as exc:
-        error = _envelope("error", str(exc), {"error_code": exc.code})
-        print(json.dumps(error, ensure_ascii=False, indent=2, allow_nan=False))
-        return 1
+        return contract.finish("error", str(exc), {"error_code": exc.code})
     except OSError:
-        error = _envelope("error", "An input or output file could not be accessed.", {"error_code": "io_error"})
-        print(json.dumps(error, ensure_ascii=False, indent=2, allow_nan=False))
-        return 1
-    except Exception:
-        error = _envelope("error", "The input could not be processed safely.", {"error_code": "invalid_input"})
-        print(json.dumps(error, ensure_ascii=False, indent=2, allow_nan=False))
-        return 1
+        return contract.finish("error", "An input or output file could not be accessed.", {"error_code": "io_error"})
+    except Exception as exc:
+        return contract.finish("error", "The input could not be processed safely.", {"error_code": "unreadable_input", "reason": exc.__class__.__name__})
 
 
 if __name__ == "__main__":

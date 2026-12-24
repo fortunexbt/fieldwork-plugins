@@ -1,0 +1,142 @@
+{
+  "kind": "undo-receipt",
+  "moves": [
+    {
+      "destination": "bin/Fox.bin",
+      "destination_sha256": "c7d0d8de28a84d5b25623037f88e063e1502495a2ee6c55f182c61161ad12f80",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862913,
+        "mode": 420
+      },
+      "sha256": "c7d0d8de28a84d5b25623037f88e063e1502495a2ee6c55f182c61161ad12f80",
+      "size_bytes": 119904,
+      "source": "Fox.bin",
+      "source_sha256": "c7d0d8de28a84d5b25623037f88e063e1502495a2ee6c55f182c61161ad12f80"
+    },
+    {
+      "destination": "gltf/Fox.gltf",
+      "destination_sha256": "6ddcabf511c0257b87dedf6ac51f1bdb6f21e570eee5fa7c4fa6162d055cb002",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862910,
+        "mode": 420
+      },
+      "sha256": "6ddcabf511c0257b87dedf6ac51f1bdb6f21e570eee5fa7c4fa6162d055cb002",
+      "size_bytes": 45064,
+      "source": "Fox.gltf",
+      "source_sha256": "6ddcabf511c0257b87dedf6ac51f1bdb6f21e570eee5fa7c4fa6162d055cb002"
+    },
+    {
+      "destination": "png/Texture 2.png",
+      "destination_sha256": "61c8b109ee7f8bf262791933380fafb1465f7b51cbe6472c2d21eff0b31f83a1",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862908,
+        "mode": 420
+      },
+      "sha256": "61c8b109ee7f8bf262791933380fafb1465f7b51cbe6472c2d21eff0b31f83a1",
+      "size_bytes": 26764,
+      "source": "Texture 2.png",
+      "source_sha256": "61c8b109ee7f8bf262791933380fafb1465f7b51cbe6472c2d21eff0b31f83a1"
+    },
+    {
+      "destination": "png/Texture.png",
+      "destination_sha256": "61c8b109ee7f8bf262791933380fafb1465f7b51cbe6472c2d21eff0b31f83a1",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862904,
+        "mode": 420
+      },
+      "sha256": "61c8b109ee7f8bf262791933380fafb1465f7b51cbe6472c2d21eff0b31f83a1",
+      "size_bytes": 26764,
+      "source": "Texture.png",
+      "source_sha256": "61c8b109ee7f8bf262791933380fafb1465f7b51cbe6472c2d21eff0b31f83a1"
+    },
+    {
+      "destination": "dxf/case-foam (1).dxf",
+      "destination_sha256": "a0287058971552eb2ff16b17e23829dc723a1ac7c30d151832a8af00df39a845",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862902,
+        "mode": 420
+      },
+      "sha256": "a0287058971552eb2ff16b17e23829dc723a1ac7c30d151832a8af00df39a845",
+      "size_bytes": 37109,
+      "source": "case-foam (1).dxf",
+      "source_sha256": "a0287058971552eb2ff16b17e23829dc723a1ac7c30d151832a8af00df39a845"
+    },
+    {
+      "destination": "dxf/case-foam.dxf",
+      "destination_sha256": "b2a911e7ad35a636cc2d9dd8904695859362029cd9782cdbcaad912c503dc2b2",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862901,
+        "mode": 420
+      },
+      "sha256": "b2a911e7ad35a636cc2d9dd8904695859362029cd9782cdbcaad912c503dc2b2",
+      "size_bytes": 41524,
+      "source": "case-foam.dxf",
+      "source_sha256": "b2a911e7ad35a636cc2d9dd8904695859362029cd9782cdbcaad912c503dc2b2"
+    },
+    {
+      "destination": "csv/penguins (1).csv",
+      "destination_sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862899,
+        "mode": 420
+      },
+      "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+      "size_bytes": 15241,
+      "source": "penguins (1).csv",
+      "source_sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93"
+    },
+    {
+      "destination": "csv/penguins copy.csv",
+      "destination_sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862900,
+        "mode": 420
+      },
+      "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+      "size_bytes": 15241,
+      "source": "penguins copy.csv",
+      "source_sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93"
+    },
+    {
+      "destination": "csv/penguins.csv",
+      "destination_sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862898,
+        "mode": 420
+      },
+      "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+      "size_bytes": 15241,
+      "source": "penguins.csv",
+      "source_sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93"
+    },
+    {
+      "destination": "mjs/pyodide.mjs",
+      "destination_sha256": "6f1d60f7bf529beb300f0f47983c921d3982363640ba20af0e38efdddbc66109",
+      "file_id": {
+        "device": 16777232,
+        "inode": 790862914,
+        "mode": 420
+      },
+      "sha256": "6f1d60f7bf529beb300f0f47983c921d3982363640ba20af0e38efdddbc66109",
+      "size_bytes": 17931,
+      "source": "pyodide.mjs",
+      "source_sha256": "6f1d60f7bf529beb300f0f47983c921d3982363640ba20af0e38efdddbc66109"
+    }
+  ],
+  "plan_path": "/private/tmp/fieldwork-5u0eb_c5/plan.json",
+  "plan_sha256": "4f44c5a3aca071869ab219911445b237c9434eb3143fb3414f8f95c694269cec",
+  "receipt_sha256": "a03e766a31bd0ba6b0dc2277825958eb45dce800e5b402019330ee91081c2f16",
+  "root": "/private/tmp/fieldwork-5u0eb_c5/inbox",
+  "schema_version": 1,
+  "tool": "safe-tidy",
+  "undo_model": "content-hash-and-filesystem-identity"
+}

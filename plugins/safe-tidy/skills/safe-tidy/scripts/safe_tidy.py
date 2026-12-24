@@ -8,6 +8,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 from pathlib import Path, PurePosixPath
@@ -16,10 +17,205 @@ from typing import Any
 
 TOOL = "safe-tidy"
 SCHEMA_VERSION = 1
+TOOL_VERSION = "0.2.0"
 FILE_PROVIDER_XATTR = "com.apple.file-provider-domain-id"
 DEFAULT_MAX_FILES = 10_000
 DEFAULT_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 HASH_CHUNK_BYTES = 1024 * 1024
+# What browsers, Finder, Explorer and iCloud add when a name is taken: "a (1)", "a copy 2", "a - Copy (3)", "a 2".
+COPY_SUFFIX = re.compile(r"(?: - Copy(?: \(\d+\))?| copy(?: \d+)?| ?\(\d+\)| [2-9])$", re.IGNORECASE)
+
+
+# --- contract: written by scripts/sync_contract.py, edit scripts/contract_block.py ---
+class Contract:
+    """One run of one Fieldwork tool: the same flags in, the same envelope out.
+
+    Every tool accepts --json, --explain, --schema and --version in any position,
+    returns one of the exit codes below, and records which bytes it read.
+    """
+
+    VERSION = 2
+    EXIT_CODES = {"ok": 0, "error": 1, "usage": 2, "needs_attention": 3, "cancelled": 130}
+    FLAGS = {"--json", "--explain"}
+
+    def __init__(self, tool, version, commands):
+        self.tool = tool
+        self.version = version
+        self.commands = commands
+        self.as_json = False
+        self.explaining = False
+        self.command = None
+        self.argv = []
+        self.inputs = []
+        self.reasons = []
+
+    def begin(self, argv=None):
+        """Take the contract's own flags out of argv and return the rest."""
+        self.argv = list(sys.argv[1:] if argv is None else argv)
+        self.as_json = self.explaining = False
+        self.inputs, self.reasons = [], []
+        rest = [value for value in self.argv if value not in self.FLAGS]
+        self.as_json = "--json" in self.argv
+        self.explaining = "--explain" in self.argv
+        self.command = next((value for value in rest if value in self.commands), None)
+        if "--schema" in rest:
+            print(json.dumps(self.schema(), indent=2))
+            raise SystemExit(0)
+        if "--version" in rest:
+            print(f"{self.tool} {self.version}")
+            raise SystemExit(0)
+        return rest
+
+    def parser(self, **options):
+        contract = self
+
+        class Parser(argparse.ArgumentParser):
+            def error(self, message):
+                self.print_usage(sys.stderr)
+                raise SystemExit(contract.finish(
+                    "error", "The command arguments are incomplete or invalid.",
+                    {"error_code": "invalid_arguments", "reason": message}))
+
+        options.setdefault("prog", self.tool)
+        options.setdefault("epilog", (
+            "Every command also takes --json (one machine-readable envelope), --explain (why each "
+            "number is what it is), --schema and --version. Exit codes: 0 ok, 1 the operation failed, "
+            "2 bad arguments, 3 finished and something needs a decision."))
+        return Parser(**options)
+
+    def read(self, path, content=None):
+        """Record the exact bytes behind an answer."""
+        path = Path(path)
+        digest = hashlib.sha256()
+        if content is None:
+            size = 0
+            with path.open("rb") as stream:
+                while chunk := stream.read(1 << 20):
+                    digest.update(chunk)
+                    size += len(chunk)
+        else:
+            digest.update(content)
+            size = len(content)
+        record = {"name": path.name, "bytes": size, "sha256": digest.hexdigest()}
+        if record not in self.inputs:
+            self.inputs.append(record)
+        return record
+
+    def because(self, claim, at, why):
+        """Tie one plain sentence to the field that backs it (a dotted path into data)."""
+        self.reasons.append({"claim": claim, "at": at, "why": why})
+
+    def envelope(self, status, summary, data=None, artifacts=None, warnings=None):
+        data = data or {}
+        code = self.EXIT_CODES[status]
+        if status == "error":
+            data.setdefault("error_code", "operation_failed")
+            code = {"invalid_arguments": 2, "invalid_input": 2, "cancelled": 130}.get(data["error_code"], 1)
+        try:
+            tool_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        except OSError:
+            tool_hash = None
+        return {
+            "schema_version": self.VERSION,
+            "tool": self.tool,
+            "command": self.command,
+            "status": status,
+            "exit_code": code,
+            "summary": summary,
+            "data": data,
+            "explain": list(self.reasons) if self.explaining else None,
+            "artifacts": artifacts or [],
+            "warnings": [item if isinstance(item, dict) else {"code": "notice", "message": item} for item in warnings or []],
+            "provenance": {
+                "tool_version": self.version,
+                "tool_sha256": tool_hash,
+                "python": sys.version.split()[0],
+                "arguments": list(self.argv),
+                "inputs": list(self.inputs),
+            },
+        }
+
+    def emit(self, envelope):
+        """Print an envelope and return its exit code."""
+        for artifact in envelope["artifacts"]:
+            path = Path(artifact["path"])
+            if "sha256" not in artifact and path.is_file():
+                content = path.read_bytes()
+                artifact.update(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+        print(json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+              if self.as_json else self.text(envelope))
+        return envelope["exit_code"]
+
+    def finish(self, status, summary, data=None, artifacts=None, warnings=None):
+        return self.emit(self.envelope(status, summary, data, artifacts, warnings))
+
+    @staticmethod
+    def text(envelope):
+        lines = [f"{envelope['status'].replace('_', ' ')}: {envelope['summary']}"]
+        if envelope["status"] == "error":
+            lines.append(f"  code: {envelope['data'].get('error_code')}")
+            lines.extend(f"  {key}: {envelope['data'][key]}" for key in ("reason", "recommendation") if envelope["data"].get(key))
+        for reason in envelope["explain"] or []:
+            lines.append(f"  {reason['claim']}")
+            lines.append(f"      {reason['why']} [data.{reason['at']}]")
+        lines.extend(f"  warning, {item.get('code')}: {item.get('message')}" for item in envelope["warnings"])
+        lines.extend(f"  wrote {item['path']}" for item in envelope["artifacts"])
+        source = envelope["provenance"]
+        lines.extend(f"  read {item['name']}, {item['bytes']:,} bytes, sha256 {item['sha256'][:12]}" for item in source["inputs"])
+        lines.append(f"  {envelope['tool']} {source['tool_version']}, exit {envelope['exit_code']}; add --json for every field")
+        return "\n".join(lines)
+
+    def schema(self):
+        text, integer = {"type": "string"}, {"type": "integer", "minimum": 0}
+        sha = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        done = {"properties": {"status": {"enum": ["ok", "needs_attention"]}}}
+
+        def record(required, **properties):
+            return {"type": "object", "required": required, "properties": properties, "additionalProperties": False}
+
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": f"{self.tool} result envelope",
+            **record(
+                ["schema_version", "tool", "command", "status", "exit_code", "summary", "data",
+                 "explain", "artifacts", "warnings", "provenance"],
+                schema_version={"const": self.VERSION},
+                tool={"const": self.tool},
+                command={"enum": [*self.commands, None]},
+                status={"enum": ["ok", "needs_attention", "error"]},
+                exit_code={"enum": sorted(self.EXIT_CODES.values())},
+                summary={"type": "string", "minLength": 1},
+                data={"type": "object"},
+                explain={"oneOf": [{"type": "null"}, {"type": "array", "items": record(
+                    ["claim", "at", "why"], claim=text, at=text, why=text)}]},
+                artifacts={"type": "array", "items": record(
+                    ["path", "label", "media_type"], path=text, label=text, media_type=text, bytes=integer, sha256=sha)},
+                warnings={"type": "array", "items": {
+                    "type": "object", "required": ["code", "message"], "properties": {"code": text, "message": text}}},
+                provenance=record(
+                    ["tool_version", "tool_sha256", "python", "arguments", "inputs"],
+                    tool_version=text, tool_sha256={"oneOf": [sha, {"type": "null"}]}, python=text,
+                    arguments={"type": "array", "items": text},
+                    inputs={"type": "array", "items": record(["name", "bytes", "sha256"], name=text, bytes=integer, sha256=sha)}),
+            ),
+            "allOf": [
+                {"if": {"properties": {"status": {"const": "ok"}}}, "then": {"properties": {"exit_code": {"const": 0}}}},
+                {"if": {"properties": {"status": {"const": "needs_attention"}}}, "then": {"properties": {"exit_code": {"const": 3}}}},
+                {"if": {"properties": {"status": {"const": "error"}}}, "then": {"properties": {
+                    "exit_code": {"enum": [1, 2, 130]}, "data": {"required": ["error_code"]}}}},
+                *({"if": {"allOf": [{"properties": {"command": {"const": name}}}, done]},
+                   "then": {"properties": {"data": {"required": list(fields)}}}}
+                  for name, fields in self.commands.items()),
+            ],
+        }
+# --- end contract ---
+
+contract = Contract(TOOL, TOOL_VERSION, {
+    "inventory": ("root", "files", "duplicate_groups", "copy_families", "reclaimable_bytes"),
+    "plan": ("root", "moves", "conflicts", "plan_sha256"),
+    "apply": ("receipt",),
+    "undo": ("files_restored", "files_already_original"),
+})
 
 
 class SafeTidyError(Exception):
@@ -56,19 +252,7 @@ def _envelope(
     artifacts: list[dict[str, str]] | None = None,
     warnings: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "tool": TOOL,
-        "status": status,
-        "summary": summary,
-        "data": data or {},
-        "artifacts": artifacts or [],
-        "warnings": warnings or [],
-    }
-
-
-def _emit(envelope: dict[str, Any]) -> None:
-    print(json.dumps(envelope, ensure_ascii=False, sort_keys=True, allow_nan=False))
+    return {"status": status, "summary": summary, "data": data or {}, "artifacts": artifacts or [], "warnings": warnings or []}
 
 
 def _identity(info: os.stat_result) -> dict[str, int]:
@@ -338,11 +522,34 @@ def _scan(root: Path, *, max_files: int, max_total_bytes: int) -> dict[str, Any]
     for record in files:
         key = (record["sha256"], record["size_bytes"])
         groups.setdefault(key, []).append(record["path"])
-    duplicate_groups = [
-        {"sha256": digest, "size_bytes": size, "paths": sorted(paths)}
-        for (digest, size), paths in groups.items()
-        if len(paths) > 1
-    ]
+    inodes = {record["path"]: (record["file_id"]["device"], record["file_id"]["inode"]) for record in files}
+    duplicate_groups = []
+    for (digest, size), paths in groups.items():
+        if len(paths) < 2:
+            continue
+        paths.sort()
+        copies = len({inodes[path] for path in paths})  # Hard links to one file share its bytes already.
+        duplicate_groups.append({
+            "sha256": digest, "size_bytes": size, "paths": paths,
+            "suggested_keep": min(paths, key=lambda path: (path != _plain_name(path), len(path), path)),
+            "reclaimable_bytes": size * (copies - 1),
+        })
+    families: dict[str, list[dict[str, Any]]] = {}
+    for record in files:
+        families.setdefault(_plain_name(record["path"]).casefold(), []).append(record)
+    copy_families = []
+    for members in families.values():
+        contents: dict[str, list[str]] = {}
+        for record in members:
+            contents.setdefault(record["sha256"], []).append(record["path"])
+        if len(contents) > 1:
+            copy_families.append({"name": _plain_name(members[0]["path"]), "versions": [
+                {"sha256": digest, "size_bytes": next(record["size_bytes"] for record in members if record["sha256"] == digest), "paths": sorted(paths)}
+                for digest, paths in sorted(contents.items(), key=lambda item: sorted(item[1])[0])]})
+    copy_families.sort(key=lambda family: family["name"])
+    # One digest for the whole listing, so two scans of the same folder can be compared at a glance.
+    listing = _canonical_json(sorted([record["path"], record["size_bytes"], record["sha256"]] for record in files))
+    contract.inputs.append({"name": f"{root.name} ({len(files)} files)", "bytes": total_bytes, "sha256": hashlib.sha256(listing).hexdigest()})
     duplicate_groups.sort(key=lambda group: (group["sha256"], group["size_bytes"], group["paths"]))
     files.sort(key=lambda record: record["path"])
     skipped.sort(key=lambda record: (record["path"], record["reason"]))
@@ -352,9 +559,30 @@ def _scan(root: Path, *, max_files: int, max_total_bytes: int) -> dict[str, Any]
         "files_scanned": len(files),
         "bytes_hashed": total_bytes,
         "duplicate_groups": duplicate_groups,
+        "reclaimable_bytes": sum(group["reclaimable_bytes"] for group in duplicate_groups),
+        "copy_families": copy_families,
         "skipped": skipped,
         "warnings": warnings,
     }
+
+
+def _plain_name(name: str) -> str:
+    """The name a file had before a copy suffix was added to it."""
+    path = Path(name)
+    return (COPY_SUFFIX.sub("", path.stem) or path.stem) + path.suffix
+
+
+def _explain_scan(scan: dict[str, Any]) -> None:
+    groups, families = scan["duplicate_groups"], scan["copy_families"]
+    if groups:
+        group = max(groups, key=lambda item: item["reclaimable_bytes"])
+        contract.because(f"{', '.join(group['paths'])} hold the same {group['size_bytes']:,} bytes.", f"duplicate_groups[{groups.index(group)}].sha256",
+                         "Every file was read in full and hashed with SHA-256. Names and dates were not used.")
+        contract.because(f"Keeping one of each would free {scan['reclaimable_bytes']:,} bytes.", "reclaimable_bytes",
+                         "Hard links to one file are counted once. Safe Tidy never deletes; the suggested file to keep is the one without a copy suffix.")
+    if families:
+        contract.because(f"{families[0]['name']} has {len(families[0]['versions'])} versions that differ.", "copy_families[0].versions",
+                         "Their names suggest copies of one file but their contents do not match, so none of them is safe to throw away unread.")
 
 
 def _extension_folder(name: str) -> str:
@@ -460,6 +688,7 @@ def _read_json(path: Path, *, root: Path) -> dict[str, Any]:
             raw = stream.read(10 * 1024 * 1024 + 1)
         if len(raw) > 10 * 1024 * 1024:
             raise SafeTidyError("artifact_too_large", "Plan and receipt files must be smaller than 10 MiB.")
+        contract.read(path, raw)
         value = json.loads(raw.decode("utf-8"))
     except SafeTidyError:
         raise
@@ -669,27 +898,35 @@ def _artifact(path: Path, label: str) -> dict[str, str]:
     return {"path": str(path), "label": label, "media_type": "application/json"}
 
 
-def command_inventory(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+def command_inventory(args: argparse.Namespace) -> dict[str, Any]:
     root = _resolve_root(args.root)
     scan = _scan(root, max_files=DEFAULT_MAX_FILES, max_total_bytes=args.max_total_bytes)
-    status = "needs_attention" if scan["skipped"] else "ok"
-    summary = f"Inspected {scan['files_scanned']} direct files and found {len(scan['duplicate_groups'])} exact-content duplicate groups."
-    return 0, _envelope(status, summary, data={"root": str(root), **scan}, warnings=scan["warnings"])
+    status = "needs_attention" if scan["skipped"] or scan["copy_families"] else "ok"
+    copies, alike = len(scan["duplicate_groups"]), len(scan["copy_families"])
+    summary = f"Hashed {scan['files_scanned']} files: {copies} {'group is' if copies == 1 else 'groups are'} byte-identical"
+    summary += f", and {alike} {'set of look-alike names holds' if alike == 1 else 'sets of look-alike names hold'} different files." if alike else "."
+    _explain_scan(scan)
+    if scan["copy_families"]:
+        scan["warnings"].append({"code": "copies_differ", "message": "Some files look like copies by name but hold different contents; open them before choosing one."})
+    return _envelope(status, summary, data={"root": str(root), **scan}, warnings=scan["warnings"])
 
 
-def command_plan(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+def command_plan(args: argparse.Namespace) -> dict[str, Any]:
     root = _resolve_root(args.root)
     output = _artifact_path(args.output, root, must_exist=False)
     scan = _scan(root, max_files=DEFAULT_MAX_FILES, max_total_bytes=args.max_total_bytes)
     plan = _make_plan(root, scan, max_total_bytes=args.max_total_bytes)
     _write_new_json(output, plan)
     warnings = list(scan["warnings"])
+    if plan["moves"]:
+        contract.because(f"{plan['moves'][0]['source']} goes to {plan['moves'][0]['destination']}.", "moves[0]", "Files go into a folder named after their extension. Nothing has moved yet.")
+    contract.because("The plan is sealed.", "plan_sha256", "Apply refuses a plan that was edited, or files whose bytes or identity changed since it was written.")
     if plan["conflicts"]:
         warnings.append({"code": "destination_conflicts", "message": "Some files have occupied or unsafe destinations and were excluded from moves."})
     status = "needs_attention" if scan["skipped"] or plan["conflicts"] else "ok"
-    summary = f"Prepared {len(plan['moves'])} proposed moves and {len(plan['conflicts'])} destination conflicts for review."
+    summary = f"Planned {len(plan['moves'])} moves with {len(plan['conflicts'])} conflicts. Nothing has moved yet."
     data = {"root": str(root), "moves": plan["moves"], "conflicts": plan["conflicts"], "skipped": plan["skipped"], "plan_sha256": plan["plan_sha256"]}
-    return 0, _envelope(status, summary, data=data, artifacts=[_artifact(output, "Organization plan")], warnings=warnings)
+    return _envelope(status, summary, data=data, artifacts=[_artifact(output, "Organization plan")], warnings=warnings)
 
 
 def _move_link_then_unlink(source: Path, destination: Path, move: dict[str, Any]) -> None:
@@ -726,7 +963,7 @@ def _move_link_then_unlink(source: Path, destination: Path, move: dict[str, Any]
         raise
 
 
-def command_apply(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+def command_apply(args: argparse.Namespace) -> dict[str, Any]:
     root = _resolve_root(args.root)
     plan_path, plan, moves = _load_plan(root, args.plan)
     receipt_path = _artifact_path(args.receipt, root, must_exist=False)
@@ -759,7 +996,7 @@ def command_apply(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             _move_link_then_unlink(source, destination, move)
             completed += 1
     except KeyboardInterrupt:
-        return 1, _envelope(
+        return _envelope(
             "needs_attention",
             f"Apply stopped after {completed} moves; use the receipt to undo completed or interrupted moves.",
             data={"error_code": "apply_interrupted", "moves_completed": completed, "receipt": str(receipt_path)},
@@ -767,7 +1004,7 @@ def command_apply(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             warnings=[{"code": "partial_apply", "message": "Review the receipt and run undo before retrying."}],
         )
     except SafeTidyError as exc:
-        return 1, _envelope(
+        return _envelope(
             "needs_attention" if completed else "error",
             f"Apply stopped after {completed} moves: {exc.message}",
             data={"error_code": exc.code, "moves_completed": completed, **exc.details, "receipt": str(receipt_path)},
@@ -775,17 +1012,17 @@ def command_apply(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             warnings=[{"code": "partial_apply" if completed else "apply_failed", "message": "Use the receipt to inspect or undo any completed move."}],
         )
     except OSError as exc:
-        return 1, _envelope(
+        return _envelope(
             "needs_attention" if completed else "error",
             f"Apply stopped after {completed} moves because the filesystem refused an operation.",
             data={"error_code": "filesystem_error", "moves_completed": completed, "reason": exc.strerror or exc.__class__.__name__, "receipt": str(receipt_path)},
             artifacts=[_artifact(receipt_path, "Undo receipt")],
             warnings=[{"code": "partial_apply" if completed else "apply_failed", "message": "Use the receipt to inspect or undo any completed move."}],
         )
-    return 0, _envelope(
+    return _envelope(
         "ok",
-        f"Applied {completed} reviewed file moves; the receipt can restore their original paths.",
-        data={"moves_applied": completed, "plan_sha256": plan["plan_sha256"], "receipt": str(receipt_path)},
+        f"Moved {completed} files. The receipt can put every one back.",
+        data={"moves_applied": completed, "moves": moves, "plan_sha256": plan["plan_sha256"], "receipt": str(receipt_path)},
         artifacts=[_artifact(receipt_path, "Undo receipt")],
         warnings=[{"code": "empty_folders_remain_after_undo", "message": "Undo restores files and leaves any empty extension folders in place."}],
     )
@@ -862,7 +1099,7 @@ def _restore_move(root: Path, move: dict[str, Any]) -> str:
     return "restored"
 
 
-def command_undo(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+def command_undo(args: argparse.Namespace) -> dict[str, Any]:
     root = _resolve_root(args.root)
     receipt_path = _artifact_path(args.receipt, root, must_exist=True)
     receipt = _read_json(receipt_path, root=root)
@@ -886,14 +1123,14 @@ def command_undo(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             else:
                 restored += 1
     except KeyboardInterrupt:
-        return 1, _envelope(
+        return _envelope(
             "needs_attention",
             f"Undo stopped after restoring {restored} files; rerun undo with the same receipt to continue.",
             data={"error_code": "undo_interrupted", "files_restored": restored, "files_already_original": already_original},
             artifacts=[_artifact(receipt_path, "Undo receipt")],
         )
     except SafeTidyError as exc:
-        return 1, _envelope(
+        return _envelope(
             "needs_attention",
             f"Undo stopped after restoring {restored} files: {exc.message}",
             data={"error_code": exc.code, "files_restored": restored, "files_already_original": already_original, **exc.details},
@@ -901,26 +1138,20 @@ def command_undo(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             warnings=[{"code": "undo_incomplete", "message": "The receipt remains available; review the reported paths before retrying."}],
         )
     except OSError as exc:
-        return 1, _envelope(
+        return _envelope(
             "needs_attention",
             f"Undo stopped after restoring {restored} files because the filesystem refused an operation.",
             data={"error_code": "filesystem_error", "files_restored": restored, "files_already_original": already_original, "reason": exc.strerror or exc.__class__.__name__},
             artifacts=[_artifact(receipt_path, "Undo receipt")],
             warnings=[{"code": "undo_incomplete", "message": "The receipt remains available; review the reported paths before retrying."}],
         )
-    return 0, _envelope(
+    return _envelope(
         "ok",
         f"Restored {restored} files to their original paths; {already_original} were already there.",
         data={"files_restored": restored, "files_already_original": already_original, "receipt": str(receipt_path)},
         artifacts=[_artifact(receipt_path, "Undo receipt")],
         warnings=[{"code": "empty_folders_remain", "message": "Empty extension folders remain after undo."}],
     )
-
-
-class JsonArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
-        _emit(_envelope("error", "Invalid command arguments.", data={"error_code": "invalid_arguments", "message": message}))
-        self.exit(2)
 
 
 def _positive_int(raw: str) -> int:
@@ -934,8 +1165,8 @@ def _positive_int(raw: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = JsonArgumentParser(description="Inventory, preview, and reverse direct-file organization in one explicit directory.")
-    subparsers = parser.add_subparsers(dest="command", required=True, parser_class=JsonArgumentParser)
+    parser = contract.parser(description="Inventory, preview, and reverse direct-file organization in one explicit directory.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
 
     inventory = subparsers.add_parser("inventory", help="Hash direct regular files and report exact-content duplicates.")
     inventory.add_argument("--root", required=True, help="One existing directory; recursive scans and home-directory roots are refused.")
@@ -962,26 +1193,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(contract.begin(argv))
     try:
-        code, envelope = args.handler(args)
+        result = args.handler(args)
     except SafeTidyError as exc:
-        envelope = _envelope(
+        result = _envelope(
             "error",
             exc.message,
             data={"error_code": exc.code, **exc.details},
         )
-        code = 1
     except (OSError, ValueError) as exc:
-        envelope = _envelope(
+        result = _envelope(
             "error",
             "The operation could not be completed safely.",
             data={"error_code": "filesystem_error", "message": getattr(exc, "strerror", None) or exc.__class__.__name__},
         )
-        code = 1
-    _emit(envelope)
-    return code
+    return contract.finish(**result)
 
 
 if __name__ == "__main__":

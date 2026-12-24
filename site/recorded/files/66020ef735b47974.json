@@ -1,0 +1,106 @@
+{
+  "schema_version": 2,
+  "tool": "fit-to-upload",
+  "command": "encode",
+  "status": "ok",
+  "exit_code": 0,
+  "summary": "Verified 363982 byte MP4 under the 400000-byte cap.",
+  "data": {
+    "input": "/private/tmp/fieldwork-ntfgjqul/clip.mp4",
+    "output": "/private/tmp/fieldwork-ntfgjqul/upload.mp4",
+    "receipt": "/private/tmp/fieldwork-ntfgjqul/upload.mp4.receipt.json",
+    "operation": "two_pass_h264",
+    "source_bytes": 1299913,
+    "actual_bytes": 363982,
+    "max_bytes": 400000,
+    "bytes_under_cap": 36018,
+    "duration_seconds": 5.008345,
+    "streams": [
+      {
+        "index": 0,
+        "type": "video",
+        "codec": "h264",
+        "width": 480,
+        "height": 268,
+        "frame_rate": "24/1",
+        "pixel_format": "yuv420p",
+        "bitrate_bps": 440120,
+        "duration_seconds": 5.0
+      },
+      {
+        "index": 1,
+        "type": "audio",
+        "codec": "aac",
+        "sample_rate": 44100,
+        "channels": 2,
+        "bitrate_bps": 133378,
+        "duration_seconds": 5.008345
+      }
+    ],
+    "fidelity": {
+      "video": "re-encoded as H.264 at 480x268; visual quality may decrease",
+      "audio": "copied every source audio track",
+      "duration": "verified within two source frames or 150 ms",
+      "subtitles_and_attachments": "not retained by the MP4 encode"
+    },
+    "video_bitrate_bps": 440624,
+    "validation": {
+      "within_cap": true,
+      "duration_preserved": true,
+      "dimensions_as_planned": true,
+      "dimensions_preserved": false,
+      "audio_stream_count": 1
+    },
+    "created_at_utc": "2026-12-23T22:33:00+00:00"
+  },
+  "explain": [
+    {
+      "claim": "The file is 36,018 bytes under the cap.",
+      "at": "bytes_under_cap",
+      "why": "Measured on disk after the encode, then probed again."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "/private/tmp/fieldwork-ntfgjqul/upload.mp4",
+      "label": "Encoded MP4",
+      "media_type": "video/mp4"
+    },
+    {
+      "path": "/private/tmp/fieldwork-ntfgjqul/upload.mp4.receipt.json",
+      "label": "Verification receipt",
+      "media_type": "application/json"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "notice",
+      "message": "Audio is copied when re-encoding; some input audio codecs may not mux into MP4. Retry with --audio aac if ffmpeg rejects the copy."
+    }
+  ],
+  "provenance": {
+    "tool_version": "0.2.0",
+    "tool_sha256": "3f588669b01cd02b499dd1351520913113443ca71ba5e45da8c0311f23d0d755",
+    "python": "3.11.15",
+    "arguments": [
+      "encode",
+      "--input",
+      "clip.mp4",
+      "--output",
+      "upload.mp4",
+      "--max-bytes",
+      "400000",
+      "--height",
+      "268",
+      "--json",
+      "--explain"
+    ],
+    "inputs": [
+      {
+        "name": "clip.mp4",
+        "bytes": 1299913,
+        "sha256": "beaa48b739a31550d5a5612435c2721aa9c32c30b58bfdb357a986075336fd46"
+      }
+    ]
+  }
+}

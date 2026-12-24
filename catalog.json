@@ -1,18 +1,17 @@
 {
   "name": "fieldwork",
   "display_name": "Fieldwork",
-  "version": "0.1.0",
-  "publisher": "Fortune",
+  "version": "0.2.0",
+  "publisher": "fortunexbt",
   "repository": "https://github.com/fortunexbt/fieldwork-plugins",
   "website": "https://fortunexbt.github.io/fieldwork-plugins",
   "plugins": [
     {
       "id": "frame-lab",
-      "name": "Minecraft Performance Lab",
+      "name": "Frame Lab",
       "short": "Compare frame pacing",
-      "description": "Compare compatible Minecraft frame captures, catch invalid measurements, and inspect a supported local benchmark setup. Inspect frame-time tails and true 1% lows; differing profiles are flagged before a winner is reported. Live capture requires a supported macOS Minecraft installation; saved evidence can be analyzed in an execution-capable environment.",
+      "description": "Measure the frame times of any game from a CSV: the true 1% and 0.1% lows, the stutters and where they fall, and whether two runs differ by more than their own noise. For Minecraft it also validates Frame Bench captures and checks a local macOS benchmark setup.",
       "category": "Gaming",
-      "color": "#28624B",
       "keywords": [
         "minecraft",
         "shaders",
@@ -25,92 +24,49 @@
         "Diagnose local setup"
       ],
       "prompts": [
-        "Compare these Minecraft captures and show which run is smoother.",
+        "Which of these two frame logs is smoother, and is the difference real?",
         "Check whether my Minecraft benchmark results are a fair comparison.",
         "Help me prepare a supported local Minecraft benchmark."
       ],
       "runtime": "Python 3.11+. Live capture: supported macOS Minecraft, Java and Minescript.",
       "entrypoint": "frame_lab.py",
       "demo": {
-        "headline": "Check whether a real Minecraft frame capture can be ranked, and measure it anyway",
-        "sandbox": "browser",
-        "sandbox_note": "This harness records its route as route.csv and route.txt. Frame Lab ranks a capture only when it has the route.json sidecar from the Frame Bench harness, so it rejects this one and still reports every measurement.",
         "input": {
-          "about": "Capture mmc-r12-112954-0 from the peak-v2 control set: Minecraft 26.3, a 21-second scripted flight, recorded on 2026-10-06.",
+          "about": "Two captures of the same scripted Minecraft 26.3 flight, 21 seconds each, recorded on 2026-10-06.",
           "credit": "From the author's minecraft-apple-silicon-framework, MIT.",
           "url": "https://github.com/fortunexbt/minecraft-apple-silicon-framework"
         },
         "inputs": [
           {
-            "path": "bench-output/mmc-r12-112954-0-done.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-done.txt"
-          },
-          {
-            "path": "bench-output/mmc-r12-112954-0-frames.csv",
+            "path": "run-a.csv",
             "source": "samples/minecraft-capture/mmc-r12-112954-0-frames.csv"
           },
           {
-            "path": "bench-output/mmc-r12-112954-0-route.csv",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-route.csv"
-          },
-          {
-            "path": "bench-output/mmc-r12-112954-0-route.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-route.txt"
-          },
-          {
-            "path": "bench-output/mmc-r12-112954-0-start.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-start.txt"
-          },
-          {
-            "path": "bench-output/mmc-r12-112954-0-warmup.csv",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-warmup.csv"
+            "path": "run-b.csv",
+            "source": "samples/minecraft-capture/mmc-r12-112954-1-frames.csv"
           }
         ],
         "steps": [
           {
-            "title": "Validate the capture and measure its frame intervals",
+            "name": "measure",
             "argv": [
-              "inspect",
-              "--evidence-dir",
-              "bench-output",
-              "--run",
-              "mmc-r12-112954-0"
+              "measure",
+              "--frames",
+              "run-a.csv",
+              "--against",
+              "run-b.csv",
+              "--trace",
+              "600"
             ],
-            "stats": [
-              {
-                "label": "Accepted for ranking",
-                "path": "data.valid"
-              },
-              {
-                "label": "Frame intervals",
-                "path": "data.frame_intervals"
-              },
-              {
-                "label": "Average FPS",
-                "path": "data.average_fps"
-              },
-              {
-                "label": "p99 frame time",
-                "path": "data.p99_ms",
-                "suffix": " ms"
-              },
-              {
-                "label": "1% low",
-                "path": "data.one_percent_low_fps",
-                "suffix": " fps"
-              }
-            ],
-            "table": {
-              "path": "data.invalid_reasons",
-              "columns": [
-                {
-                  "label": "Why it cannot be ranked",
-                  "path": ""
-                }
-              ]
-            }
+            "exit": 0
           }
-        ]
+        ],
+        "hero": {
+          "run": "measure",
+          "sentence": 1,
+          "number": "53.5",
+          "steps": 18
+        }
       }
     },
     {
@@ -119,7 +75,6 @@
       "short": "Fit the limit. Keep the moment",
       "description": "Probe a video, calculate a plan for a chosen file-size limit, and encode a verified copy with FFmpeg. Preserve duration and original files, keep audio when feasible, and see the exact output size and encoding choices. Requires file execution access plus FFmpeg and FFprobe.",
       "category": "Productivity",
-      "color": "#B14F32",
       "keywords": [
         "video",
         "compression",
@@ -139,11 +94,8 @@
       "runtime": "Python 3.11+, FFmpeg and FFprobe, with access to the selected files.",
       "entrypoint": "fit_to_upload.py",
       "demo": {
-        "headline": "Plan how to fit a 562 kB film clip under a 250 kB upload limit",
-        "sandbox": "replayed",
-        "sandbox_note": "A browser cannot host FFmpeg. The probe step replays what real ffprobe and ffmpeg printed for this exact clip, recorded by scripts/make_samples.py. The byte budget is calculated live from that metadata and the clip's size.",
         "input": {
-          "about": "Five seconds of Big Buck Bunny (2:00 to 2:05), cut from the 320x180 release with stream copy, so every frame is the original encode.",
+          "about": "Five seconds of Big Buck Bunny, from 1:15.5, cut from the 640x360 release with stream copy, so every frame is the original encode.",
           "credit": "© Blender Foundation, CC BY 3.0.",
           "url": "https://peach.blender.org/about/"
         },
@@ -153,72 +105,109 @@
             "source": "samples/fit-to-upload/clip.mp4"
           }
         ],
-        "recorded_binaries": "samples/fit-to-upload/recorded-binaries.json",
         "steps": [
           {
-            "title": "Plan the encode without writing a file",
+            "name": "ladder-150000",
             "argv": [
-              "plan",
+              "ladder",
+              "--input",
+              "clip.mp4",
+              "--max-bytes",
+              "150000",
+              "--frames-dir",
+              "frames"
+            ],
+            "exit": [
+              0,
+              3
+            ]
+          },
+          {
+            "name": "ladder-250000",
+            "argv": [
+              "ladder",
+              "--input",
+              "clip.mp4",
+              "--max-bytes",
+              "250000",
+              "--frames-dir",
+              "frames"
+            ],
+            "exit": [
+              0,
+              3
+            ]
+          },
+          {
+            "name": "ladder-400000",
+            "argv": [
+              "ladder",
+              "--input",
+              "clip.mp4",
+              "--max-bytes",
+              "400000",
+              "--frames-dir",
+              "frames"
+            ],
+            "exit": [
+              0,
+              3
+            ]
+          },
+          {
+            "name": "ladder-600000",
+            "argv": [
+              "ladder",
+              "--input",
+              "clip.mp4",
+              "--max-bytes",
+              "600000",
+              "--frames-dir",
+              "frames"
+            ],
+            "exit": [
+              0,
+              3
+            ]
+          },
+          {
+            "name": "ladder-900000",
+            "argv": [
+              "ladder",
+              "--input",
+              "clip.mp4",
+              "--max-bytes",
+              "900000",
+              "--frames-dir",
+              "frames"
+            ],
+            "exit": [
+              0,
+              3
+            ]
+          },
+          {
+            "name": "encode",
+            "argv": [
+              "encode",
               "--input",
               "clip.mp4",
               "--output",
               "upload.mp4",
               "--max-bytes",
-              "250000"
+              "400000",
+              "--height",
+              "268"
             ],
-            "stats": [
-              {
-                "label": "Source",
-                "path": "data.source_bytes",
-                "format": "bytes"
-              },
-              {
-                "label": "Limit",
-                "path": "data.max_bytes",
-                "format": "bytes"
-              },
-              {
-                "label": "Plan",
-                "path": "data.action"
-              },
-              {
-                "label": "Video budget",
-                "path": "data.video_bitrate_bps",
-                "format": "bitrate"
-              }
-            ],
-            "table": {
-              "path": "data.source_streams",
-              "columns": [
-                {
-                  "label": "Stream",
-                  "path": "type"
-                },
-                {
-                  "label": "Codec",
-                  "path": "codec"
-                },
-                {
-                  "label": "Measured bitrate",
-                  "path": "bitrate_bps",
-                  "format": "bitrate"
-                },
-                {
-                  "label": "Duration",
-                  "path": "duration_seconds",
-                  "suffix": " s"
-                }
-              ]
-            },
-            "downloads": [
-              {
-                "path": "clip.mp4",
-                "label": "The clip",
-                "type": "video/mp4"
-              }
-            ]
+            "exit": 0
           }
-        ]
+        ],
+        "hero": {
+          "run": "encode",
+          "sentence": 1,
+          "number": "36,018",
+          "steps": -14
+        }
       }
     },
     {
@@ -227,7 +216,6 @@
       "short": "Exact answers. Source rows.",
       "description": "Inspect CSV files and answer aggregate, filter and grouping questions with exact decimal arithmetic. Keep long identifiers and raw values intact, inspect the source rows behind an answer, and export reusable results. Calculation runs locally in the execution environment; it does not call an AI provider.",
       "category": "Data & Analytics",
-      "color": "#325AA0",
       "keywords": [
         "csv",
         "spreadsheet",
@@ -247,9 +235,6 @@
       "runtime": "Python 3.11+ in a file execution environment.",
       "entrypoint": "tablebeam.py",
       "demo": {
-        "headline": "Average penguin body mass by species, with exact decimal arithmetic",
-        "sandbox": "browser",
-        "sandbox_note": "Two penguins have NA for body mass. Tablebeam reads NA as text, not as a missing value, so the query drops those rows by name instead of guessing.",
         "input": {
           "about": "Palmer Penguins: 344 penguins measured at Palmer Station, Antarctica, 2007 to 2009.",
           "credit": "Horst, Hill and Gorman; data collected by Kristen Gorman and Palmer Station LTER. CC0.",
@@ -267,52 +252,30 @@
         ],
         "steps": [
           {
-            "title": "Skip the rows with no body mass and average body_mass_g per species",
+            "name": "query",
             "argv": [
               "query",
               "penguins.csv",
               "--spec",
               "penguins-query.json"
             ],
-            "stats": [
-              {
-                "label": "Matched rows",
-                "path": "data.matched_row_count"
-              },
-              {
-                "label": "Groups",
-                "path": "data.result_group_count"
-              },
-              {
-                "label": "Source lines",
-                "path": "data.source_coverage.source_line_ranges.range_count",
-                "suffix": " ranges"
-              }
+            "exit": 0
+          },
+          {
+            "name": "profile",
+            "argv": [
+              "profile",
+              "penguins.csv"
             ],
-            "table": {
-              "path": "data.result_rows",
-              "columns": [
-                {
-                  "label": "Species",
-                  "path": "group.species"
-                },
-                {
-                  "label": "Mean body mass (g)",
-                  "path": "value.decimal",
-                  "truncate": 14
-                },
-                {
-                  "label": "Exact",
-                  "path": "value.exact"
-                },
-                {
-                  "label": "Rows",
-                  "path": "rows"
-                }
-              ]
-            }
+            "exit": 0
           }
-        ]
+        ],
+        "hero": {
+          "run": "query",
+          "sentence": 1,
+          "number": "342",
+          "steps": 2
+        }
       }
     },
     {
@@ -321,7 +284,6 @@
       "short": "Check what actually shipped",
       "description": "Compare expected release assets and content markers with a supplied live URL. Report matches, stale bytes, missing resources and checks that could not be completed. Prepare a repository handoff with revision and working-tree evidence. HTTP verification does not claim visual or full user-flow validation.",
       "category": "Developer Tools",
-      "color": "#67519B",
       "keywords": [
         "deployment",
         "release",
@@ -341,11 +303,8 @@
       "runtime": "Python 3.11+, network access for URL checks, Git for repository handoffs.",
       "entrypoint": "shipproof.py",
       "demo": {
-        "headline": "Check that jsDelivr serves the exact Pyodide file published on npm",
-        "sandbox": "network",
-        "sandbox_note": "This page runs on that Pyodide release. Python has no sockets in a browser, so the request to jsDelivr goes through XMLHttpRequest; the hashing and the comparison are the tool's own.",
         "input": {
-          "about": "The expected file is pyodide.mjs from the npm package pyodide@314.0.7.",
+          "about": "pyodide.mjs from the npm packages pyodide@314.0.7 and pyodide@314.0.6, checked against the copies jsDelivr serves.",
           "credit": "Pyodide contributors, MPL 2.0.",
           "url": "https://www.npmjs.com/package/pyodide/v/314.0.7"
         },
@@ -353,62 +312,65 @@
           {
             "path": "pyodide.mjs",
             "source": "samples/shipproof/pyodide.mjs"
+          },
+          {
+            "path": "pyodide-314.0.6.mjs",
+            "source": "samples/shipproof/pyodide-314.0.6.mjs"
           }
         ],
         "steps": [
           {
-            "title": "Fetch the served file and compare it with the npm copy",
+            "name": "stale",
+            "argv": [
+              "verify",
+              "--url",
+              "https://cdn.jsdelivr.net/pyodide/v314.0.6/full/pyodide.mjs",
+              "--asset",
+              "pyodide.mjs",
+              "--previous",
+              "pyodide-314.0.6.mjs",
+              "--marker",
+              "314.0.7"
+            ],
+            "exit": 3
+          },
+          {
+            "name": "match",
             "argv": [
               "verify",
               "--url",
               "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs",
               "--asset",
               "pyodide.mjs",
+              "--previous",
+              "pyodide-314.0.6.mjs",
               "--marker",
-              "314.0.7",
-              "--header",
-              "Content-Type:text/javascript; charset=utf-8"
+              "314.0.7"
             ],
-            "stats": [
-              {
-                "label": "Verdict",
-                "path": "data.resources[0].result"
-              },
-              {
-                "label": "HTTP status",
-                "path": "data.resources[0].status_code"
-              },
-              {
-                "label": "Evidence checks",
-                "path": "data.resources[0].checks",
-                "format": "count"
-              }
+            "exit": 0
+          },
+          {
+            "name": "older",
+            "argv": [
+              "verify",
+              "--url",
+              "https://cdn.jsdelivr.net/pyodide/v314.0.0/full/pyodide.mjs",
+              "--asset",
+              "pyodide.mjs",
+              "--previous",
+              "pyodide-314.0.6.mjs",
+              "--marker",
+              "314.0.7"
             ],
-            "table": {
-              "path": "data.resources[0].checks",
-              "columns": [
-                {
-                  "label": "Check",
-                  "path": "check"
-                },
-                {
-                  "label": "Result",
-                  "path": "result"
-                },
-                {
-                  "label": "Expected",
-                  "path": "expected",
-                  "truncate": 24
-                },
-                {
-                  "label": "Served",
-                  "path": "actual",
-                  "truncate": 24
-                }
-              ]
-            }
+            "exit": 3
           }
-        ]
+        ],
+        "hero": {
+          "run": "stale",
+          "sentence": 2,
+          "number": "17,442",
+          "steps": 14
+        }
       }
     },
     {
@@ -417,7 +379,6 @@
       "short": "Organize with a way back",
       "description": "Inspect a chosen directory, find byte-identical files, and preview a file organization plan. Apply reviewed moves with a receipt and undo unchanged moves later. Never deletes files or overwrites conflicts. Skips repositories, symlinks and unsupported cloud placeholders rather than treating them as clutter.",
       "category": "Productivity",
-      "color": "#9C711F",
       "keywords": [
         "files",
         "organization",
@@ -437,159 +398,105 @@
       "runtime": "Python 3.11+ with access to the chosen local directory.",
       "entrypoint": "safe_tidy.py",
       "demo": {
-        "headline": "Find the duplicates in a real benchmark output folder and plan a tidy-up",
-        "sandbox": "browser",
-        "sandbox_note": "Applying a plan needs hard links, which the browser's in-memory filesystem does not have, so this demo stops at the plan. Installed locally, apply writes an undo receipt before it moves anything.",
         "input": {
-          "about": "The 12 files one capture session wrote, copied unchanged: two repeats of the same Minecraft route, which wrote identical start files.",
-          "credit": "From the author's minecraft-apple-silicon-framework, MIT.",
-          "url": "https://github.com/fortunexbt/minecraft-apple-silicon-framework"
+          "about": "An inbox made for this page from ten sample files, some copied and renamed the way a file manager does it.",
+          "credit": "Each file is one of the samples in this repository, under its own licence.",
+          "url": "https://github.com/fortunexbt/fieldwork-plugins/tree/main/samples"
         },
         "inputs": [
           {
-            "path": "bench-output/mmc-r12-112954-0-done.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-done.txt"
+            "path": "inbox/penguins.csv",
+            "source": "samples/tablebeam/penguins.csv"
           },
           {
-            "path": "bench-output/mmc-r12-112954-0-frames.csv",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-frames.csv"
+            "path": "inbox/penguins (1).csv",
+            "source": "samples/tablebeam/penguins.csv"
           },
           {
-            "path": "bench-output/mmc-r12-112954-0-route.csv",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-route.csv"
+            "path": "inbox/penguins copy.csv",
+            "source": "samples/tablebeam/penguins.csv"
           },
           {
-            "path": "bench-output/mmc-r12-112954-0-route.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-route.txt"
+            "path": "inbox/case-foam.dxf",
+            "source": "samples/cad-rescue/case-foam.dxf"
           },
           {
-            "path": "bench-output/mmc-r12-112954-0-start.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-start.txt"
+            "path": "inbox/case-foam (1).dxf",
+            "source": "samples/cad-rescue/case-foam-damaged.dxf"
           },
           {
-            "path": "bench-output/mmc-r12-112954-0-warmup.csv",
-            "source": "samples/minecraft-capture/mmc-r12-112954-0-warmup.csv"
+            "path": "inbox/Texture.png",
+            "source": "samples/asset-check/Texture.png"
           },
           {
-            "path": "bench-output/mmc-r12-112954-1-done.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-1-done.txt"
+            "path": "inbox/Texture 2.png",
+            "source": "samples/asset-check/Texture.png"
           },
           {
-            "path": "bench-output/mmc-r12-112954-1-frames.csv",
-            "source": "samples/minecraft-capture/mmc-r12-112954-1-frames.csv"
+            "path": "inbox/Fox.gltf",
+            "source": "samples/asset-check/Fox.gltf"
           },
           {
-            "path": "bench-output/mmc-r12-112954-1-route.csv",
-            "source": "samples/minecraft-capture/mmc-r12-112954-1-route.csv"
+            "path": "inbox/Fox.bin",
+            "source": "samples/asset-check/Fox.bin"
           },
           {
-            "path": "bench-output/mmc-r12-112954-1-route.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-1-route.txt"
-          },
-          {
-            "path": "bench-output/mmc-r12-112954-1-start.txt",
-            "source": "samples/minecraft-capture/mmc-r12-112954-1-start.txt"
-          },
-          {
-            "path": "bench-output/mmc-r12-112954-1-warmup.csv",
-            "source": "samples/minecraft-capture/mmc-r12-112954-1-warmup.csv"
+            "path": "inbox/pyodide.mjs",
+            "source": "samples/shipproof/pyodide.mjs"
           }
         ],
         "steps": [
           {
-            "title": "Hash every direct file and group exact duplicates",
+            "name": "inventory",
             "argv": [
               "inventory",
               "--root",
-              "bench-output"
+              "inbox"
             ],
-            "stats": [
-              {
-                "label": "Files hashed",
-                "path": "data.files_scanned"
-              },
-              {
-                "label": "Bytes hashed",
-                "path": "data.bytes_hashed",
-                "format": "bytes"
-              },
-              {
-                "label": "Duplicate groups",
-                "path": "data.duplicate_groups",
-                "format": "count"
-              }
-            ],
-            "table": {
-              "path": "data.files",
-              "columns": [
-                {
-                  "label": "File",
-                  "path": "path"
-                },
-                {
-                  "label": "Bytes",
-                  "path": "size_bytes"
-                },
-                {
-                  "label": "SHA-256",
-                  "path": "sha256",
-                  "truncate": 12
-                }
-              ]
-            }
+            "exit": 3
           },
           {
-            "title": "Write the move plan without moving anything",
+            "name": "plan",
             "argv": [
               "plan",
               "--root",
-              "bench-output",
+              "inbox",
               "--output",
               "plan.json"
             ],
-            "stats": [
-              {
-                "label": "Planned moves",
-                "path": "data.moves",
-                "format": "count"
-              },
-              {
-                "label": "Conflicts",
-                "path": "data.conflicts",
-                "format": "count"
-              },
-              {
-                "label": "Plan SHA-256",
-                "path": "data.plan_sha256",
-                "truncate": 12
-              }
+            "exit": 0
+          },
+          {
+            "name": "apply",
+            "argv": [
+              "apply",
+              "--root",
+              "inbox",
+              "--plan",
+              "plan.json",
+              "--receipt",
+              "receipt.json"
             ],
-            "table": {
-              "path": "data.moves",
-              "columns": [
-                {
-                  "label": "Source",
-                  "path": "source"
-                },
-                {
-                  "label": "Proposed destination",
-                  "path": "destination"
-                },
-                {
-                  "label": "Bytes",
-                  "path": "size_bytes"
-                }
-              ]
-            },
-            "downloads": [
-              {
-                "path": "plan.json",
-                "label": "The plan file",
-                "type": "application/json"
-              }
-            ]
+            "exit": 0
+          },
+          {
+            "name": "undo",
+            "argv": [
+              "undo",
+              "--root",
+              "inbox",
+              "--receipt",
+              "receipt.json"
+            ],
+            "exit": 0
           }
-        ]
+        ],
+        "hero": {
+          "run": "inventory",
+          "sentence": 2,
+          "number": "57,246",
+          "steps": 9
+        }
       }
     },
     {
@@ -598,7 +505,6 @@
       "short": "Understand a difficult drawing",
       "description": "Inspect DXF, SVG and DWG drawings, report layers, units and extents, and create a safe geometry preview. DWG uses a separately installed LibreDWG Web runtime; DXF recovery validates an exported copy while preserving the original. A preview is not a certified CAD repair.",
       "category": "Design",
-      "color": "#297A88",
       "keywords": [
         "cad",
         "dxf",
@@ -619,108 +525,54 @@
       "entrypoint": "cad_rescue.py",
       "license": "GPL-3.0-only",
       "demo": {
-        "headline": "Open a real DXF and draw a preview from its geometry",
-        "sandbox": "browser",
-        "sandbox_note": "DXF parsing needs ezdxf, so the first run downloads that package into the browser. It takes a few seconds once.",
+        "input": {
+          "about": "The cutting drawing for the foam in this case, with seven faults and a cut-off end written into a copy by hand.",
+          "credit": "Drawn for this page, MIT.",
+          "url": "https://github.com/fortunexbt/fieldwork-plugins/tree/main/samples/cad-rescue"
+        },
         "requires": [
           "ezdxf==1.4.5"
         ],
-        "input": {
-          "about": "usa.dxf from the ezdxf examples: US borders drawn as 59 polylines.",
-          "credit": "Manfred Moitzi and the ezdxf contributors, MIT.",
-          "url": "https://github.com/mozman/ezdxf/blob/master/examples/addons/drawing/data/usa.dxf"
-        },
         "inputs": [
           {
-            "path": "usa.dxf",
-            "source": "samples/cad-rescue/usa.dxf"
+            "path": "case-foam-damaged.dxf",
+            "source": "samples/cad-rescue/case-foam-damaged.dxf"
+          },
+          {
+            "path": "case-foam.dxf",
+            "source": "samples/cad-rescue/case-foam.dxf"
           }
         ],
         "steps": [
           {
-            "title": "Inspect the drawing",
+            "name": "recover",
+            "argv": [
+              "recover",
+              "--input",
+              "case-foam-damaged.dxf",
+              "--output",
+              "repaired.dxf",
+              "--preview",
+              "repaired.svg"
+            ],
+            "exit": 3
+          },
+          {
+            "name": "inspect",
             "argv": [
               "inspect",
               "--input",
-              "usa.dxf"
+              "case-foam.dxf"
             ],
-            "stats": [
-              {
-                "label": "Entities",
-                "path": "data.entity_count"
-              },
-              {
-                "label": "Layers",
-                "path": "data.layers",
-                "format": "count"
-              },
-              {
-                "label": "Units",
-                "path": "data.units.name"
-              },
-              {
-                "label": "Parser",
-                "path": "data.parser.version",
-                "prefix": "ezdxf "
-              }
-            ],
-            "table": {
-              "path": "data.layers",
-              "columns": [
-                {
-                  "label": "Layer",
-                  "path": "_key"
-                },
-                {
-                  "label": "Entities",
-                  "path": "entities"
-                }
-              ]
-            }
-          },
-          {
-            "title": "Render an SVG preview",
-            "argv": [
-              "preview",
-              "--input",
-              "usa.dxf",
-              "--output",
-              "usa.svg"
-            ],
-            "stats": [
-              {
-                "label": "Paths written",
-                "path": "data.paths_written"
-              },
-              {
-                "label": "Preview bytes",
-                "path": "data.receipt.size_bytes",
-                "format": "bytes"
-              },
-              {
-                "label": "SHA-256",
-                "path": "data.receipt.sha256",
-                "truncate": 12
-              }
-            ],
-            "image": {
-              "path": "usa.svg",
-              "caption": "Drawn from the DXF entities, in your browser"
-            },
-            "downloads": [
-              {
-                "path": "usa.svg",
-                "label": "The generated SVG",
-                "type": "image/svg+xml"
-              },
-              {
-                "path": "usa.dxf",
-                "label": "The source DXF",
-                "type": "image/vnd.dxf"
-              }
-            ]
+            "exit": 0
           }
-        ]
+        ],
+        "hero": {
+          "run": "recover",
+          "sentence": 0,
+          "number": "24",
+          "steps": 1
+        }
       }
     },
     {
@@ -729,7 +581,6 @@
       "short": "Find repeated CI waste",
       "description": "Analyze GitHub Actions runs to find repeated failures, cancelled work and long-running workflows. Show the calculations and links behind each recommendation. Runtime is not billed cost; billing estimates require real usage data. This plugin does not disable workflows.",
       "category": "Developer Tools",
-      "color": "#AF465F",
       "keywords": [
         "github",
         "actions",
@@ -749,8 +600,6 @@
       "runtime": "Python 3.11+. Live GitHub reads use an already authenticated GitHub CLI.",
       "entrypoint": "ci_spend_check.py",
       "demo": {
-        "headline": "Find the repeated failures in a real GitHub Actions history",
-        "sandbox": "browser",
         "input": {
           "about": "Every Actions run of the public repo fortunexbt/barter, saved on 2026-10-23 by ci_spend_check.py fetch fortunexbt/barter --limit 100 --jobs.",
           "credit": "Public GitHub API data from the author's MIT-licensed repo.",
@@ -764,56 +613,20 @@
         ],
         "steps": [
           {
-            "title": "Analyze the saved run history",
+            "name": "analyze",
             "argv": [
               "analyze",
               "barter-runs.json"
             ],
-            "stats": [
-              {
-                "label": "Run attempts",
-                "path": "data.runs_analyzed"
-              },
-              {
-                "label": "Workflows",
-                "path": "data.workflows",
-                "format": "count"
-              },
-              {
-                "label": "Input SHA-256",
-                "path": "data.input_sha256",
-                "truncate": 12
-              }
-            ],
-            "table": {
-              "path": "data.workflows",
-              "columns": [
-                {
-                  "label": "Workflow",
-                  "path": "name"
-                },
-                {
-                  "label": "Attempts",
-                  "path": "runs"
-                },
-                {
-                  "label": "Failed",
-                  "path": "failed_runs"
-                },
-                {
-                  "label": "Run elapsed",
-                  "path": "run_elapsed_minutes",
-                  "suffix": " min"
-                },
-                {
-                  "label": "Job time",
-                  "path": "measured_job_minutes",
-                  "suffix": " min"
-                }
-              ]
-            }
+            "exit": 3
           }
-        ]
+        ],
+        "hero": {
+          "run": "analyze",
+          "sentence": 2,
+          "number": "6.183",
+          "steps": 17
+        }
       }
     },
     {
@@ -822,7 +635,6 @@
       "short": "Know what your 3D scene costs",
       "description": "Inspect glTF and GLB exports for geometry counts, textures, materials, external resources and required extensions. Compare the actual asset against explicit budgets and identify missing resources. Reports do not substitute for frame-rate measurements on target devices.",
       "category": "Design",
-      "color": "#427060",
       "keywords": [
         "gltf",
         "glb",
@@ -842,8 +654,6 @@
       "runtime": "Python 3.11+ with access to the selected glTF/GLB and its local resources.",
       "entrypoint": "asset_check.py",
       "demo": {
-        "headline": "Check the Khronos Fox model against a 1,000-triangle, 150 kB budget",
-        "sandbox": "browser",
         "input": {
           "about": "Fox from the Khronos glTF Sample Assets, as a .gltf with its .bin buffer and PNG texture.",
           "credit": "Model by PixelMannen (CC0), rigging and animation by tomkranis (CC BY 4.0), glTF conversion by AsoboStudio and scurest (CC BY 4.0).",
@@ -865,7 +675,7 @@
         ],
         "steps": [
           {
-            "title": "Inspect the scene and write an HTML report",
+            "name": "inspect",
             "argv": [
               "inspect",
               "--input",
@@ -874,63 +684,18 @@
               "1000",
               "--max-bytes",
               "150000",
-              "--report",
-              "asset-report.html"
+              "--triangles",
+              "triangles.bin"
             ],
-            "stats": [
-              {
-                "label": "Triangle candidates",
-                "path": "data.budgets.triangles.measured"
-              },
-              {
-                "label": "Asset bytes",
-                "path": "data.file_footprint.total_asset_bytes",
-                "format": "bytes"
-              },
-              {
-                "label": "Materials",
-                "path": "data.materials.material_count"
-              },
-              {
-                "label": "Structure",
-                "path": "data.validation.structure"
-              }
-            ],
-            "table": {
-              "path": "data.budgets",
-              "columns": [
-                {
-                  "label": "Budget",
-                  "path": "_key"
-                },
-                {
-                  "label": "Measured",
-                  "path": "measured"
-                },
-                {
-                  "label": "Limit",
-                  "path": "limit"
-                },
-                {
-                  "label": "Result",
-                  "path": "result"
-                },
-                {
-                  "label": "Counted from",
-                  "path": "basis",
-                  "truncate": 60
-                }
-              ]
-            },
-            "downloads": [
-              {
-                "path": "asset-report.html",
-                "label": "The generated report",
-                "type": "text/html"
-              }
-            ]
+            "exit": 3
           }
-        ]
+        ],
+        "hero": {
+          "run": "inspect",
+          "sentence": 1,
+          "number": "1,728",
+          "steps": -12
+        }
       }
     }
   ]

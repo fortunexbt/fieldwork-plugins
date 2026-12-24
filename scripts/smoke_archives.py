@@ -153,7 +153,7 @@ def run_json_cli(
     statuses: set[str] = VALID_CLI_STATUSES,
     timeout: int = 45,
 ) -> dict[str, Any]:
-    command = [PYTHON, *args]
+    command = [PYTHON, *args, "--json"]
     completed = subprocess.run(
         command,
         cwd=skill,
@@ -171,7 +171,7 @@ def run_json_cli(
     if not isinstance(payload, dict) or not isinstance(payload.get("schema_version"), int):
         raise SmokeFailure(f"{name} JSON is missing the documented schema envelope")
     status = payload.get("status")
-    if completed.returncode != 0 or status not in statuses:
+    if completed.returncode != {"ok": 0, "needs_attention": 3}.get(status) or status not in statuses:
         raise SmokeFailure(f"{name} failed with exit {completed.returncode} and status {status!r}")
     if not isinstance(payload.get("summary"), str) or not isinstance(payload.get("data"), dict):
         raise SmokeFailure(f"{name} JSON is missing summary or data")
@@ -471,17 +471,17 @@ def smoke_cad(result: dict[str, Any], skill: Path, scratch: Path, dependencies: 
     ezdxf = dependencies["ezdxf"]
     if not ezdxf.get("available"):
         raise DependencyUnavailable("ezdxf 1.4.4 or later (before 2.0) is unavailable in the active Python")
-    sample = SAMPLES / "cad-rescue" / "usa.dxf"
+    sample = SAMPLES / "cad-rescue" / "case-foam.dxf"
     sample_hash = sha256_file(sample)
-    source = scratch / "usa.dxf"
-    preview = scratch / "usa.svg"
+    source = scratch / "case-foam.dxf"
+    preview = scratch / "case-foam.svg"
     source.write_bytes(sample.read_bytes())
     source_hash = sha256_file(source)
     result["outputs"].append(output_record("sample DXF input", source))
 
     inspected = run_json_cli(result, "sample DXF inspect", skill, ["scripts/cad_rescue.py", "inspect", "--input", str(source)])
-    if inspected["data"].get("entity_count") != 59:
-        raise SmokeFailure("CAD Rescue did not inspect all 59 model-space entities of the sample DXF")
+    if inspected["data"].get("entity_count") != 25:
+        raise SmokeFailure("CAD Rescue did not inspect all 25 model-space entities of the sample DXF")
     previewed = run_json_cli(
         result,
         "sample DXF safe preview",

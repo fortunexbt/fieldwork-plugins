@@ -35,7 +35,7 @@ class SafeTidyCliTests(unittest.TestCase):
 
     def run_cli(self, *args: str) -> tuple[subprocess.CompletedProcess[str], dict]:
         completed = subprocess.run(
-            [sys.executable, str(CLI), *map(str, args)],
+            [sys.executable, str(CLI), "--json", *map(str, args)],
             text=True,
             capture_output=True,
             check=False,
@@ -47,15 +47,14 @@ class SafeTidyCliTests(unittest.TestCase):
                 f"CLI did not return a JSON envelope: {completed.stdout!r}; "
                 f"stderr={completed.stderr!r}; {exc}"
             )
-        self.assertEqual(envelope.get("schema_version"), 1)
+        self.assertEqual(envelope.get("schema_version"), 2)
         self.assertEqual(envelope.get("tool"), "safe-tidy")
         return completed, envelope
 
     def make_plan(self, name: str = "plan.json") -> Path:
         plan = self.out / name
         completed, envelope = self.run_cli("plan", "--root", str(self.root), "--output", str(plan))
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn(envelope["status"], {"ok", "needs_attention"})
+        self.assertEqual(completed.returncode, {"ok": 0, "needs_attention": 3}[envelope["status"]], completed.stderr)
         return plan
 
     @staticmethod
@@ -78,13 +77,15 @@ class SafeTidyCliTests(unittest.TestCase):
 
         completed, envelope = self.run_cli("inventory", "--root", str(self.root))
 
-        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
         data = envelope["data"]
         self.assertEqual(data["files_scanned"], 2)
         self.assertEqual(data["duplicate_groups"], [{
             "sha256": hashlib.sha256(b"same\x00bytes").hexdigest(),
             "size_bytes": 10,
             "paths": ["one.txt", "two.md"],
+            "suggested_keep": "two.md",
+            "reclaimable_bytes": 10,
         }])
         self.assertNotIn("hidden.txt", json.dumps(data))
         self.assertIn("symlink", {item["reason"] for item in data["skipped"]})
@@ -213,7 +214,7 @@ class SafeTidyCliTests(unittest.TestCase):
         undone, undo_envelope = self.run_cli(
             "undo", "--root", str(self.root), "--receipt", str(receipt_path)
         )
-        self.assertEqual(undone.returncode, 1)
+        self.assertEqual(undone.returncode, 3)
         self.assertEqual(undo_envelope["data"]["error_code"], "target_changed")
         self.assertEqual(target.read_text(encoding="utf-8"), "user edit")
         self.assertFalse((self.root / "readme.txt").exists())
@@ -239,9 +240,8 @@ class SafeTidyCliTests(unittest.TestCase):
             "receipt": str(receipt_path),
         })()
         with mock.patch.object(SAFE_TIDY, "_move_link_then_unlink", side_effect=stop_after_first):
-            code, envelope = SAFE_TIDY.command_apply(args)
+            envelope = SAFE_TIDY.command_apply(args)
 
-        self.assertEqual(code, 1)
         self.assertEqual(envelope["status"], "needs_attention")
         self.assertEqual(envelope["data"]["moves_completed"], 1)
         self.assertTrue((self.root / "txt" / "a.txt").exists())
@@ -272,8 +272,7 @@ class SafeTidyCliTests(unittest.TestCase):
             "receipt": str(receipt_path),
         })()
         with mock.patch.object(SAFE_TIDY, "_move_link_then_unlink", side_effect=link_then_interrupt):
-            code, envelope = SAFE_TIDY.command_apply(args)
-        self.assertEqual(code, 1)
+            envelope = SAFE_TIDY.command_apply(args)
         self.assertEqual(envelope["data"]["moves_completed"], 0)
         self.assertTrue(source.exists())
         self.assertTrue((self.root / "txt" / "draft.txt").exists())

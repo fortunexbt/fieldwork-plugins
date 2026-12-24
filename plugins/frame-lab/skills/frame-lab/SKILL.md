@@ -3,7 +3,7 @@ name: frame-lab
 description: Inspect Minecraft Frame Bench captures, reject incomplete runs, compare compatible profiles, diagnose an explicit Prism setup, and export a portable report.
 ---
 
-# Minecraft Performance Lab
+# Frame Lab
 
 Use `scripts/frame_lab.py` with Python 3.11 or later. It uses only the standard library. Analysis reads the selected evidence directory and never launches Minecraft or changes capture files.
 
@@ -14,6 +14,17 @@ Analysis and JSON or HTML report export use the public harness format: `*-frames
 Capture setup needs `java`, `javac`, and `jar` from a Java 25 JDK, `swiftc`, macOS `top`, and the exact external ASM 9.10.1 JAR. `doctor` probes the supplied paths and required executables. Analysis and export need no external packages.
 
 The metric is CPU frame production, including frame limiting. It does not measure GPU execution, displayed frames, generated frames, or input latency. A passing capture records the harness's `MINIMIZED` inactive-FPS policy, no live throttle, no focus loss, no sampler error, no full buffer, and a completed route. Invalid captures remain inspectable with their measurements and rejection reasons.
+
+## Measure any frame times
+
+`measure` reads a plain CSV of frame times from any game: a column of milliseconds per
+frame, a PresentMon export, or a Frame Bench capture. It reports the average, the lows,
+the stutters and where they fall. Add `--against other.csv` to compare two runs by the
+same rules.
+
+```sh
+python3 scripts/frame_lab.py measure --frames run-a.csv --against run-b.csv
+```
 
 ## Diagnose before setup
 
@@ -104,3 +115,33 @@ Stop the disposable client. Remove the agent JVM argument and only the route fil
 ## Attribution
 
 The bundled Java agent, Swift controller, Python capture driver, and Minescript routes are copied from the MIT-licensed [Minecraft Frame Bench](https://github.com/fortunexbt/minecraft-frame-bench). See `assets/harness/NOTICE.md` and `assets/harness/LICENSE`. ASM is a separately installed BSD-licensed dependency; Minecraft and Minescript are not distributed here.
+
+<!-- answers: written by scripts/sync_contract.py -->
+## Read the answer, then check it
+
+Add `--json` to print one JSON envelope on stdout. Without it the command prints a
+short report. `--explain` adds the main claims, each with the place in `data` it comes
+from and why it holds. `--schema` prints the JSON Schema of the envelope.
+
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `ok` | Finished, nothing to decide. |
+| 3 | `needs_attention` | Finished, and something needs a decision. This is not a crash: read `summary` and `warnings`. |
+| 1 | `error` | Could not finish. |
+| 2 | `error` | The arguments were wrong. |
+
+Before reporting a number, save the answer and let the second program read it. It is
+written in another language, shares no code with the tool, and works the values out
+again from the same file. Put the sentence you are about to send after `--says`: every
+number in it has to be a number in the checked answer.
+
+```sh
+python3 scripts/frame_lab.py measure --frames run.csv --json --explain > answer.json
+node scripts/check.mjs answer.json --says "The slowest 1% averages 53.5 FPS."
+```
+
+Exit 0 means every checked value holds, 3 means something is wrong, and 1 means it
+could not check. After a 3, report what it found instead of the number. It also lists
+the fields it cannot check; do not call those verified. It needs Node 20 or later. If
+Node is missing, say the answer was not checked. It covers `measure`.
+<!-- end answers -->

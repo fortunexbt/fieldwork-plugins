@@ -17,9 +17,10 @@ class CIEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "runs.json"
             source.write_text(json.dumps(payload))
-            result = subprocess.run([sys.executable, str(CLI), "analyze", str(source), *args], text=True, capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-            return json.loads(result.stdout)
+            result = subprocess.run([sys.executable, str(CLI), "--json", "analyze", str(source), *args], text=True, capture_output=True)
+            payload = json.loads(result.stdout)
+            self.assertEqual(result.returncode, {"ok": 0, "needs_attention": 3}[payload["status"]], result.stderr)
+            return payload
 
     def test_failed_elapsed_is_not_billed_cost(self):
         result = self.invoke({"workflow_runs": [run_fixture(1, "failure"), run_fixture(2, "failure"), run_fixture(3, "success", 5)]})
@@ -28,7 +29,7 @@ class CIEvidenceTests(unittest.TestCase):
         self.assertEqual(data["workflows"][0]["failed_runs"], 2)
         self.assertEqual(data["workflows"][0]["failed_elapsed_minutes"], 20)
         self.assertIsNone(data["billed_cost"])
-        self.assertIn("elapsed", data["duration_basis"])
+        self.assertIn("Neither is a bill", data["duration_basis"])
 
     def test_duplicate_run_attempt_is_counted_once(self):
         row = run_fixture(1, "failure")
@@ -66,7 +67,7 @@ class CIEvidenceTests(unittest.TestCase):
             row = run_fixture(1, "failure")
             row["conclusion"] = []
             source.write_text(json.dumps([row]))
-            result = subprocess.run([sys.executable, str(CLI), "analyze", str(source)], text=True, capture_output=True)
+            result = subprocess.run([sys.executable, str(CLI), "--json", "analyze", str(source)], text=True, capture_output=True)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(json.loads(result.stdout)["status"], "error")
             self.assertNotIn("Traceback", result.stderr)

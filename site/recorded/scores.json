@@ -1,0 +1,121 @@
+{
+ "measured": "2026-12-23",
+ "plugins": {
+  "frame-lab": {
+   "planted": 993,
+   "caught": 966,
+   "missed": 24,
+   "declared": 3,
+   "text": {
+    "planted": 16,
+    "caught": 9
+   }
+  },
+  "fit-to-upload": {
+   "planted": 411,
+   "caught": 256,
+   "missed": 25,
+   "declared": 130,
+   "text": {
+    "planted": 12,
+    "caught": 12
+   }
+  },
+  "tablebeam": {
+   "planted": 643,
+   "caught": 635,
+   "missed": 1,
+   "declared": 7,
+   "text": {
+    "planted": 16,
+    "caught": 9
+   }
+  },
+  "shipproof": {
+   "planted": 490,
+   "caught": 287,
+   "missed": 26,
+   "declared": 177,
+   "text": {
+    "planted": 8,
+    "caught": 7
+   }
+  },
+  "safe-tidy": {
+   "planted": 635,
+   "caught": 526,
+   "missed": 4,
+   "declared": 105,
+   "text": {
+    "planted": 12,
+    "caught": 10
+   }
+  },
+  "cad-rescue": {
+   "planted": 333,
+   "caught": 257,
+   "missed": 1,
+   "declared": 75,
+   "text": {
+    "planted": 6,
+    "caught": 3
+   }
+  },
+  "ci-spend-check": {
+   "planted": 940,
+   "caught": 921,
+   "missed": 1,
+   "declared": 18,
+   "text": {
+    "planted": 8,
+    "caught": 2
+   }
+  },
+  "asset-check": {
+   "planted": 936,
+   "caught": 682,
+   "missed": 19,
+   "declared": 235,
+   "text": {
+    "planted": 12,
+    "caught": 10
+   }
+  }
+ },
+ "bugs": {
+  "tablebeam": {
+   "planted": 120,
+   "changed": 21,
+   "caught": 20,
+   "missed": 1
+  },
+  "ci-spend-check": {
+   "planted": 103,
+   "changed": 61,
+   "caught": 56,
+   "missed": 5
+  },
+  "asset-check": {
+   "planted": 40,
+   "changed": 11,
+   "caught": 10,
+   "missed": 1
+  }
+ },
+ "total": {
+  "planted": 5381,
+  "caught": 4530,
+  "missed": 101,
+  "declared": 750,
+  "text": {
+   "planted": 90,
+   "caught": 62
+  },
+  "bugs": {
+   "planted": 263,
+   "changed": 93,
+   "caught": 86,
+   "missed": 7
+  }
+ }
+}

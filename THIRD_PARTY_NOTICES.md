@@ -3,7 +3,7 @@
 The suite's original code is MIT-licensed except for CAD Rescue, which is distributed
 under GPL-3.0-only. Read the license in each plugin archive before redistributing it.
 
-- **Minecraft Performance Lab** includes selected unchanged source files from
+- **Frame Lab** includes selected unchanged source files from
   [Minecraft Frame Bench](https://github.com/fortunexbt/minecraft-frame-bench),
   MIT. Its original license and source revision notice are bundled beside the
   harness. Minecraft, shader packs, Java, Minescript and ASM binaries are not bundled.
@@ -38,22 +38,32 @@ noted.
   model from Khronos glTF-Sample-Assets (commit `15cd02d`). Model by PixelMannen, CC0 1.0;
   rigging and animation by tomkranis, CC BY 4.0; glTF conversion by AsoboStudio and
   scurest, CC BY 4.0. The upstream `LICENSE.md` is beside it.
-- `cad-rescue/usa.dxf`: from the [ezdxf](https://github.com/mozman/ezdxf) examples
-  (`examples/addons/drawing/data/usa.dxf`, commit `7b20261`), MIT, copyright Manfred
-  Moitzi. The upstream `LICENSE` is beside it.
-- `shipproof/pyodide.mjs`: from the npm package `pyodide@314.0.7`, MPL-2.0. The source
-  form is at [pyodide/pyodide tag 314.0.7](https://github.com/pyodide/pyodide/tree/314.0.7).
-- `fit-to-upload/clip.mp4`: five seconds (2:00 to 2:05) of
-  [Big Buck Bunny](https://peach.blender.org/), (c) 2008 Blender Foundation, CC BY 3.0.
-  Cut from `BigBuckBunny_320x180.mp4` with stream copy by `scripts/make_samples.py`; the
-  frames are not re-encoded. `recorded-binaries.json` is real `ffprobe` and `ffmpeg` output
-  for that clip.
+- `cad-rescue/case-foam.dxf` and `case-foam-damaged.dxf`: drawn for this repository by
+  `scripts/make_case_drawing.py` from `art/pockets.json`, the cutting drawing of the foam on
+  the front page. The damaged copy has seven faults and a cut-off end, written in by the same
+  script. MIT.
+- `shipproof/pyodide.mjs` and `pyodide-314.0.6.mjs`: from the npm packages `pyodide@314.0.7`
+  and `pyodide@314.0.6`, MPL-2.0. The source form is at
+  [pyodide/pyodide](https://github.com/pyodide/pyodide/tree/314.0.7).
+- `fit-to-upload/clip.mp4`: five seconds (1:15.5 to 1:20.5) of
+  [Big Buck Bunny](https://peach.blender.org/), (c) 2008 Blender Foundation, CC BY 3.0. Cut
+  with stream copy by `scripts/make_samples.py`, so the frames are not re-encoded, from
+  [BigBuckBunny_640x360.m4v.zip](https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_640x360.m4v.zip),
+  downloaded 2026-12-23. The script holds the SHA-256 of the source and of the clip.
 - `minecraft-capture/`: the twelve files of capture session `mmc-r12-112954` from the
   author's [minecraft-apple-silicon-framework](https://github.com/fortunexbt/minecraft-apple-silicon-framework)
   (MIT), recorded on 2026-10-06 with Minecraft 26.3.
 
-The catalog site bundles two typeface families under the SIL Open Font License 1.1:
-[Barlow](https://github.com/jpt/barlow) (Barlow and Barlow Semi Condensed) by Jeremy
-Tribby, and [IBM Plex Mono](https://github.com/IBM/plex) by IBM. The
-Latin subsets in `site/fonts/` came from Google Fonts unchanged. To run a tool in the
-page the site loads [Pyodide](https://pyodide.org) (MPL-2.0) from jsDelivr at runtime.
+`site/recorded/` holds what the tools answered on these files, and the files they wrote.
+`scripts/record_demos.py` makes it again.
+
+## The site
+
+It bundles two typefaces under the SIL Open Font License 1.1, as the variable Latin files
+their projects publish: [National Park](https://github.com/benhoepner/National-Park) by
+Andrea Herstowski, Ben Hoepner and Jeremy Shellhorn, and
+[Red Hat Mono](https://github.com/RedHatOfficial/RedHatFont) by MCKL for Red Hat. The
+instruments in the case are original, drawn by `art/draw_case.py`.
+
+At run time the page loads [Pyodide](https://pyodide.org) (MPL-2.0) from jsDelivr. It is not
+copied into this repository.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import gzip
 import json
 import os
 import re
@@ -16,11 +17,13 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 
 TOOL = "shipproof"
+TOOL_VERSION = "0.2.0"
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 MAX_ALLOWED_BYTES = 10 * 1024 * 1024
 MAX_HASHED_FILES = 5000
@@ -70,26 +73,204 @@ GENERATED_PARTS = {
 SAFE_COMMAND_BASES = {"build", "test", "lint", "check", "typecheck", "format", "dev", "preview"}
 
 
+# --- contract: written by scripts/sync_contract.py, edit scripts/contract_block.py ---
+class Contract:
+    """One run of one Fieldwork tool: the same flags in, the same envelope out.
+
+    Every tool accepts --json, --explain, --schema and --version in any position,
+    returns one of the exit codes below, and records which bytes it read.
+    """
+
+    VERSION = 2
+    EXIT_CODES = {"ok": 0, "error": 1, "usage": 2, "needs_attention": 3, "cancelled": 130}
+    FLAGS = {"--json", "--explain"}
+
+    def __init__(self, tool, version, commands):
+        self.tool = tool
+        self.version = version
+        self.commands = commands
+        self.as_json = False
+        self.explaining = False
+        self.command = None
+        self.argv = []
+        self.inputs = []
+        self.reasons = []
+
+    def begin(self, argv=None):
+        """Take the contract's own flags out of argv and return the rest."""
+        self.argv = list(sys.argv[1:] if argv is None else argv)
+        self.as_json = self.explaining = False
+        self.inputs, self.reasons = [], []
+        rest = [value for value in self.argv if value not in self.FLAGS]
+        self.as_json = "--json" in self.argv
+        self.explaining = "--explain" in self.argv
+        self.command = next((value for value in rest if value in self.commands), None)
+        if "--schema" in rest:
+            print(json.dumps(self.schema(), indent=2))
+            raise SystemExit(0)
+        if "--version" in rest:
+            print(f"{self.tool} {self.version}")
+            raise SystemExit(0)
+        return rest
+
+    def parser(self, **options):
+        contract = self
+
+        class Parser(argparse.ArgumentParser):
+            def error(self, message):
+                self.print_usage(sys.stderr)
+                raise SystemExit(contract.finish(
+                    "error", "The command arguments are incomplete or invalid.",
+                    {"error_code": "invalid_arguments", "reason": message}))
+
+        options.setdefault("prog", self.tool)
+        options.setdefault("epilog", (
+            "Every command also takes --json (one machine-readable envelope), --explain (why each "
+            "number is what it is), --schema and --version. Exit codes: 0 ok, 1 the operation failed, "
+            "2 bad arguments, 3 finished and something needs a decision."))
+        return Parser(**options)
+
+    def read(self, path, content=None):
+        """Record the exact bytes behind an answer."""
+        path = Path(path)
+        digest = hashlib.sha256()
+        if content is None:
+            size = 0
+            with path.open("rb") as stream:
+                while chunk := stream.read(1 << 20):
+                    digest.update(chunk)
+                    size += len(chunk)
+        else:
+            digest.update(content)
+            size = len(content)
+        record = {"name": path.name, "bytes": size, "sha256": digest.hexdigest()}
+        if record not in self.inputs:
+            self.inputs.append(record)
+        return record
+
+    def because(self, claim, at, why):
+        """Tie one plain sentence to the field that backs it (a dotted path into data)."""
+        self.reasons.append({"claim": claim, "at": at, "why": why})
+
+    def envelope(self, status, summary, data=None, artifacts=None, warnings=None):
+        data = data or {}
+        code = self.EXIT_CODES[status]
+        if status == "error":
+            data.setdefault("error_code", "operation_failed")
+            code = {"invalid_arguments": 2, "invalid_input": 2, "cancelled": 130}.get(data["error_code"], 1)
+        try:
+            tool_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        except OSError:
+            tool_hash = None
+        return {
+            "schema_version": self.VERSION,
+            "tool": self.tool,
+            "command": self.command,
+            "status": status,
+            "exit_code": code,
+            "summary": summary,
+            "data": data,
+            "explain": list(self.reasons) if self.explaining else None,
+            "artifacts": artifacts or [],
+            "warnings": [item if isinstance(item, dict) else {"code": "notice", "message": item} for item in warnings or []],
+            "provenance": {
+                "tool_version": self.version,
+                "tool_sha256": tool_hash,
+                "python": sys.version.split()[0],
+                "arguments": list(self.argv),
+                "inputs": list(self.inputs),
+            },
+        }
+
+    def emit(self, envelope):
+        """Print an envelope and return its exit code."""
+        for artifact in envelope["artifacts"]:
+            path = Path(artifact["path"])
+            if "sha256" not in artifact and path.is_file():
+                content = path.read_bytes()
+                artifact.update(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+        print(json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+              if self.as_json else self.text(envelope))
+        return envelope["exit_code"]
+
+    def finish(self, status, summary, data=None, artifacts=None, warnings=None):
+        return self.emit(self.envelope(status, summary, data, artifacts, warnings))
+
+    @staticmethod
+    def text(envelope):
+        lines = [f"{envelope['status'].replace('_', ' ')}: {envelope['summary']}"]
+        if envelope["status"] == "error":
+            lines.append(f"  code: {envelope['data'].get('error_code')}")
+            lines.extend(f"  {key}: {envelope['data'][key]}" for key in ("reason", "recommendation") if envelope["data"].get(key))
+        for reason in envelope["explain"] or []:
+            lines.append(f"  {reason['claim']}")
+            lines.append(f"      {reason['why']} [data.{reason['at']}]")
+        lines.extend(f"  warning, {item.get('code')}: {item.get('message')}" for item in envelope["warnings"])
+        lines.extend(f"  wrote {item['path']}" for item in envelope["artifacts"])
+        source = envelope["provenance"]
+        lines.extend(f"  read {item['name']}, {item['bytes']:,} bytes, sha256 {item['sha256'][:12]}" for item in source["inputs"])
+        lines.append(f"  {envelope['tool']} {source['tool_version']}, exit {envelope['exit_code']}; add --json for every field")
+        return "\n".join(lines)
+
+    def schema(self):
+        text, integer = {"type": "string"}, {"type": "integer", "minimum": 0}
+        sha = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        done = {"properties": {"status": {"enum": ["ok", "needs_attention"]}}}
+
+        def record(required, **properties):
+            return {"type": "object", "required": required, "properties": properties, "additionalProperties": False}
+
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": f"{self.tool} result envelope",
+            **record(
+                ["schema_version", "tool", "command", "status", "exit_code", "summary", "data",
+                 "explain", "artifacts", "warnings", "provenance"],
+                schema_version={"const": self.VERSION},
+                tool={"const": self.tool},
+                command={"enum": [*self.commands, None]},
+                status={"enum": ["ok", "needs_attention", "error"]},
+                exit_code={"enum": sorted(self.EXIT_CODES.values())},
+                summary={"type": "string", "minLength": 1},
+                data={"type": "object"},
+                explain={"oneOf": [{"type": "null"}, {"type": "array", "items": record(
+                    ["claim", "at", "why"], claim=text, at=text, why=text)}]},
+                artifacts={"type": "array", "items": record(
+                    ["path", "label", "media_type"], path=text, label=text, media_type=text, bytes=integer, sha256=sha)},
+                warnings={"type": "array", "items": {
+                    "type": "object", "required": ["code", "message"], "properties": {"code": text, "message": text}}},
+                provenance=record(
+                    ["tool_version", "tool_sha256", "python", "arguments", "inputs"],
+                    tool_version=text, tool_sha256={"oneOf": [sha, {"type": "null"}]}, python=text,
+                    arguments={"type": "array", "items": text},
+                    inputs={"type": "array", "items": record(["name", "bytes", "sha256"], name=text, bytes=integer, sha256=sha)}),
+            ),
+            "allOf": [
+                {"if": {"properties": {"status": {"const": "ok"}}}, "then": {"properties": {"exit_code": {"const": 0}}}},
+                {"if": {"properties": {"status": {"const": "needs_attention"}}}, "then": {"properties": {"exit_code": {"const": 3}}}},
+                {"if": {"properties": {"status": {"const": "error"}}}, "then": {"properties": {
+                    "exit_code": {"enum": [1, 2, 130]}, "data": {"required": ["error_code"]}}}},
+                *({"if": {"allOf": [{"properties": {"command": {"const": name}}}, done]},
+                   "then": {"properties": {"data": {"required": list(fields)}}}}
+                  for name, fields in self.commands.items()),
+            ],
+        }
+# --- end contract ---
+
+contract = Contract(TOOL, TOOL_VERSION, {
+    "verify": ("resources",),
+    "handoff": ("revision", "branch", "source_file_count", "skipped"),
+})
+# Fixed pseudo-random table for the rolling hash that cuts files into comparable pieces.
+GEAR = [int.from_bytes(hashlib.sha256(bytes([value])).digest()[:4], "big") for value in range(256)]
+
+
 class InputError(Exception):
     """A supplied argument or manifest is invalid."""
 
 
 class ExecutionError(Exception):
     """An operation could not be completed."""
-
-
-def envelope(status: str, summary: str, data: dict[str, Any] | None = None,
-             artifacts: list[dict[str, str]] | None = None,
-             warnings: list[str] | None = None) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "tool": TOOL,
-        "status": status,
-        "summary": summary,
-        "data": data or {},
-        "artifacts": artifacts or [],
-        "warnings": warnings or [],
-    }
 
 
 def safe_url(value: str) -> str:
@@ -188,6 +369,9 @@ def normalize_resource(raw: Any, index: int, base_dir: Path) -> dict[str, Any]:
     if not isinstance(expected_status, int) or not 100 <= expected_status <= 599:
         raise InputError(f"resources[{index}].expected_status must be an HTTP status from 100 to 599.")
     headers = parse_expected_headers(raw.get("headers"), f"resources[{index}].headers")
+    previous = raw.get("previous", [])
+    if not isinstance(previous, list) or len(previous) > 20 or any(not isinstance(item, str) or not item for item in previous):
+        raise InputError(f"resources[{index}].previous must be a list of paths to earlier builds of the asset.")
     return {
         "name": name.strip(),
         "url": url,
@@ -196,6 +380,7 @@ def normalize_resource(raw: Any, index: int, base_dir: Path) -> dict[str, Any]:
         "markers": markers,
         "expected_status": expected_status,
         "expected_headers": headers,
+        "previous": [value if value.is_absolute() else base_dir / value for value in map(Path, previous)],
     }
 
 
@@ -333,8 +518,99 @@ def fetch_bounded(url: str, timeout: float, max_bytes: int) -> dict[str, Any]:
     }
 
 
+def pieces(data: bytes) -> list[tuple[int, int, bytes]]:
+    """Cut bytes where their own content says to, so equal runs line up after an insertion."""
+    result, start, rolling = [], 0, 0
+    for index, value in enumerate(data):
+        rolling = ((rolling << 1) + GEAR[value]) & 0xFFFFFFFF
+        length = index + 1 - start
+        if (length >= 48 and rolling & 0x7F == 0) or length >= 1024:
+            result.append((start, length, hashlib.sha256(data[start:index + 1]).digest()))
+            start = index + 1
+    if start < len(data):
+        result.append((start, len(data) - start, hashlib.sha256(data[start:]).digest()))
+    return result
+
+
+def compare_bytes(expected: bytes, served: bytes) -> dict[str, Any]:
+    """Say how much of the expected file arrived and where the first difference is."""
+    result: dict[str, Any] = {"expected_bytes": len(expected), "served_bytes": len(served)}
+    if expected == served:
+        return {**result, "shared_bytes": len(expected), "first_difference": None, "regions": [[0, len(expected), True]] if expected else []}
+    limit = min(len(expected), len(served))
+    low, high = 0, limit
+    while low < high:  # binary search for the length of the common prefix
+        middle = (low + high + 1) // 2
+        if expected[low:middle] == served[low:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    present = {digest for _, _, digest in pieces(served)}
+    regions: list[list[Any]] = []
+    for start, length, digest in pieces(expected):
+        found = digest in present
+        if regions and regions[-1][2] == found:
+            regions[-1][1] += length
+        else:
+            regions.append([start, length, found])
+
+    def context(data: bytes) -> str:
+        return data[max(0, low - 12):low + 28].decode("utf-8", "backslashreplace")
+
+    return {
+        **result, "shared_bytes": sum(length for _, length, found in regions if found),
+        "first_difference": {"offset": low, "line": expected.count(b"\n", 0, low) + 1,
+                             "expected": context(expected), "served": context(served)},
+        "regions": regions[:400],
+    }
+
+
+def diagnose(expected: bytes, served: bytes, content_type: str, previous: list[tuple[str, bytes]]) -> dict[str, str]:
+    """Name the likeliest reason the served bytes are wrong. Each rule is a direct test, tried in order."""
+    def normal(data: bytes) -> bytes:
+        return data.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n").rstrip()
+
+    for name, old in previous:
+        if served == old:
+            return {"cause": "previous_release", "detail": f"The URL still serves {name} byte for byte.",
+                    "next_step": "The deploy did not reach this URL, or a cache still holds the old copy. Check the deploy target, then purge the cache."}
+    opening = served[:512].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if opening.startswith((b"<!doctype html", b"<html")) and not expected[:512].lstrip().lower().startswith((b"<!doctype html", b"<html")):
+        return {"cause": "html_instead_of_asset", "detail": "The URL returned an HTML page in place of the asset.",
+                "next_step": "The file is missing and a catch-all rule answered with a page. Check the upload path and the rewrite rules."}
+    if served[:2] == b"\x1f\x8b":
+        try:
+            if gzip.decompress(served) == expected:
+                return {"cause": "undeclared_gzip", "detail": "The served bytes are the expected file, gzipped without a Content-Encoding header.",
+                        "next_step": "Set Content-Encoding: gzip on the response, or upload the uncompressed file."}
+        except (OSError, EOFError, zlib.error):
+            pass
+    if expected.startswith(served):
+        return {"cause": "truncated", "detail": f"The response stops {len(expected) - len(served):,} bytes early.",
+                "next_step": "The upload or the proxy cut the file short. Upload it again and compare the size."}
+    if normal(expected) == normal(served):
+        return {"cause": "line_endings_or_bom", "detail": "Only line endings, a byte order mark or trailing space differ.",
+                "next_step": "Something rewrote the text on the way. Check the Git autocrlf setting and any upload step that opens files as text."}
+    if served.startswith(expected):
+        return {"cause": "content_appended", "detail": f"The whole expected file is there, followed by {len(served) - len(expected):,} extra bytes.",
+                "next_step": "A proxy or plugin adds content to this response. Look at the extra bytes at the end of the file."}
+    return {"cause": "different_content", "detail": f"The served file is a different build ({content_type or 'no content type'}).",
+            "next_step": "Pass earlier builds with --previous to check for a stale deploy, or rebuild from the revision you meant to ship."}
+
+
+def cache_state(headers: dict[str, str]) -> dict[str, int | None] | None:
+    match = re.search(r"(?:^|[,\s])(?:s-maxage|max-age)=(\d+)", headers.get("cache-control", ""))
+    if not match:
+        return None
+    age = int(headers["age"]) if headers.get("age", "").isdigit() else None
+    lifetime = int(match.group(1))
+    return {"max_age_seconds": lifetime, "age_seconds": age, "may_stay_cached_seconds": max(0, lifetime - (age or 0))}
+
+
 def evaluate_resource(resource: dict[str, Any], timeout: float, max_bytes: int) -> dict[str, Any]:
     expected_body, local_issue = read_expected_asset(resource["asset_path"], max_bytes)
+    if expected_body is not None:
+        contract.read(resource["asset_path"], expected_body)
     fetched = fetch_bounded(resource["url"], timeout, max_bytes)
     checks: list[dict[str, Any]] = []
     issues: list[str] = []
@@ -402,6 +678,19 @@ def evaluate_resource(resource: dict[str, Any], timeout: float, max_bytes: int) 
         issues.append(fetched["unverifiable_reason"])
         checks.append({"check": "response_body", "result": "unverifiable", "reason": fetched["unverifiable_reason"]})
 
+    comparison = diagnosis = None
+    if expected_body is not None and remote_body is not None:
+        comparison = compare_bytes(expected_body, remote_body)
+        if remote_body != expected_body:
+            previous = []
+            for path in resource["previous"]:
+                body, issue = read_expected_asset(path, max_bytes)
+                if body is None:
+                    raise InputError(f"An earlier build could not be read: {path.name} ({issue}).")
+                contract.read(path, body)
+                previous.append((path.name, body))
+            diagnosis = diagnose(expected_body, remote_body, fetched["headers"].get("content-type", ""), previous)
+
     results = {check["result"] for check in checks}
     if "mismatch" in results:
         status = "mismatch"
@@ -412,6 +701,9 @@ def evaluate_resource(resource: dict[str, Any], timeout: float, max_bytes: int) 
     return {
         "name": resource["name"],
         "result": status,
+        "comparison": comparison,
+        "diagnosis": diagnosis,
+        "cache": cache_state(fetched["headers"]),
         "request_url": safe_url(resource["url"]),
         "final_url": fetched["final_url"],
         "status_code": actual_status,
@@ -427,13 +719,25 @@ def run_verification(resources: list[dict[str, Any]], timeout: float, max_bytes:
     all_match = all(item["result"] == "match" for item in results)
     if all_match:
         status = "ok"
-        summary = f"All {len(results)} release resource(s) matched the selected local assets."
+        summary = "The live file is your local file." if len(results) == 1 else f"All {len(results)} live files are your local files."
     else:
         status = "needs_attention"
         mismatch = sum(item["result"] == "mismatch" for item in results)
         unavailable = sum(item["result"] == "unverifiable" for item in results)
-        summary = f"{mismatch} resource(s) mismatched and {unavailable} could not be fully verified out of {len(results)}."
-    return envelope(status, summary, {"resources": results})
+        if len(results) == 1:
+            summary = "The live file is not your local file." if mismatch else "The live file could not be fully checked."
+        else:
+            summary = f"Of {len(results)} live files, {mismatch} are not your local files and {unavailable} could not be fully checked."
+    worst = next((index for index, item in enumerate(results) if item["result"] != "match"), 0)
+    diagnosis = results[worst].get("diagnosis")
+    if diagnosis:
+        contract.because(diagnosis["detail"], f"resources[{worst}].diagnosis.cause", diagnosis["next_step"])
+    comparison = results[worst].get("comparison")
+    if comparison:
+        contract.because(f"{comparison['shared_bytes']:,} of {comparison['expected_bytes']:,} expected bytes are in the served file.",
+                         f"resources[{worst}].comparison.shared_bytes",
+                         "Both files are cut into pieces by a rolling hash of their content, so an insertion early on does not make the rest look different.")
+    return {"status": status, "summary": summary, "data": {"resources": results}}
 
 
 def validate_include_patterns(patterns: list[str]) -> list[str]:
@@ -775,8 +1079,7 @@ def write_handoff(out_dir: Path, manifest: dict[str, Any], report: str) -> list[
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="shipproof",
+    parser = contract.parser(
         description="Verify a deployed response against explicit local release assets, or create a metadata-only Git handoff.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -787,6 +1090,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--url", help="Exact URL of the asset response; required with --asset.")
     verify.add_argument("--marker", action="append", default=[], help="UTF-8 marker expected in both local and served bytes (repeatable).")
     verify.add_argument("--header", action="append", default=[], metavar="NAME:VALUE", help="Safe response header expectation (repeatable).")
+    verify.add_argument("--previous", action="append", default=[], metavar="PATH", help="An earlier build of the asset; a mismatch is checked against it to spot a stale deploy (repeatable).")
     verify.add_argument("--timeout", type=float, default=8.0, help="Per-request timeout in seconds (0.1 to 30; default 8).")
     verify.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES, help="Maximum bytes read per local/remote asset (1024 to 10485760).")
 
@@ -809,13 +1113,8 @@ def parse_headers(values: list[str]) -> dict[str, str]:
     return result
 
 
-def emit(payload: dict[str, Any]) -> None:
-    print(json.dumps(payload, ensure_ascii=True, allow_nan=False))
-
-
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(contract.begin(argv))
     try:
         if args.command == "verify":
             if not 0.1 <= args.timeout <= 30:
@@ -833,18 +1132,16 @@ def main(argv: list[str] | None = None) -> int:
                 resource = {
                     "name": "release asset", "url": url, "asset_path": Path(args.asset).expanduser(),
                     "expected_sha256": None, "markers": markers, "expected_status": 200,
-                    "expected_headers": headers,
+                    "expected_headers": headers, "previous": [Path(value).expanduser() for value in args.previous],
                 }
                 result = run_verification([resource], args.timeout, args.max_bytes)
-                emit(result)
-                return 0
+                return contract.finish(**result)
             if args.manifest is not None and (args.url or args.marker or args.header):
                 raise InputError("--url, --marker, and --header are used with --asset; use the manifest for multiple resources.")
             if args.manifest is None:
                 raise InputError("Provide --asset with --url, or provide --manifest.")
             resources = load_manifest(Path(args.manifest).expanduser())
-            emit(run_verification(resources, args.timeout, args.max_bytes))
-            return 0
+            return contract.finish(**run_verification(resources, args.timeout, args.max_bytes))
 
         if args.command == "handoff":
             patterns = validate_include_patterns(args.include)
@@ -858,21 +1155,20 @@ def main(argv: list[str] | None = None) -> int:
             planned = [str(output_dir / "handoff.md"), str(output_dir / "manifest.json")]
             if args.preview:
                 warnings = ["Dirty paths are metadata only; this handoff does not back up working-tree changes."] if manifest["dirty_paths"] else []
-                emit(envelope(
+                return contract.finish(
                     "needs_attention" if warnings or any(manifest["skipped"].values()) else "ok",
                     f"Previewed a handoff for {manifest['source_file_count']} tracked source file(s) from {manifest['repository']}.",
                     {"preview": True, "revision": manifest["revision"], "branch": manifest["branch"],
                      "dirty_path_count": len(manifest["dirty_paths"]), "planned_outputs": planned,
                      "source_file_count": manifest["source_file_count"], "skipped": manifest["skipped"]},
                     warnings=warnings,
-                ))
-                return 0
+                )
             artifacts = write_handoff(output_dir, manifest, report)
             warnings = ["Dirty paths are metadata only; this handoff does not back up working-tree changes."] if manifest["dirty_paths"] else []
             if any(manifest["skipped"].values()):
                 warnings.append("Some selected files were omitted by the documented size, link, or read limits.")
             status = "needs_attention" if warnings else "ok"
-            emit(envelope(
+            return contract.finish(
                 status,
                 f"Wrote a metadata-only handoff for {manifest['source_file_count']} tracked source file(s) from {manifest['repository']}.",
                 {"revision": manifest["revision"], "branch": manifest["branch"],
@@ -880,19 +1176,13 @@ def main(argv: list[str] | None = None) -> int:
                  "skipped": manifest["skipped"]},
                 artifacts=artifacts,
                 warnings=warnings,
-            ))
-            return 0
-        parser.error("unknown command")
+            )
     except InputError as exc:
-        emit(envelope("error", str(exc), {"error_code": "invalid_input"}))
-        return 2
+        return contract.finish("error", str(exc), {"error_code": "invalid_input"})
     except ExecutionError as exc:
-        emit(envelope("error", str(exc), {"error_code": "execution_failed"}))
-        return 1
+        return contract.finish("error", str(exc), {"error_code": "execution_failed"})
     except (OSError, UnicodeError) as exc:
-        emit(envelope("error", f"The operation could not be completed: {type(exc).__name__}.", {"error_code": "io_error"}))
-        return 1
-    return 2
+        return contract.finish("error", f"The operation could not be completed: {type(exc).__name__}.", {"error_code": "io_error"})
 
 
 if __name__ == "__main__":

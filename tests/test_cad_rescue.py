@@ -18,7 +18,7 @@ import ezdxf
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "plugins" / "cad-rescue" / "skills" / "cad-rescue" / "scripts" / "cad_rescue.py"
-SAMPLE_DXF = ROOT / "samples" / "cad-rescue" / "usa.dxf"
+SAMPLE_DXF = ROOT / "samples" / "cad-rescue" / "case-foam.dxf"
 
 
 class CadRescueCliTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class CadRescueCliTests(unittest.TestCase):
 
     def run_cli(self, *args: str) -> tuple[subprocess.CompletedProcess[str], dict]:
         completed = subprocess.run(
-            [sys.executable, str(CLI), *map(str, args)],
+            [sys.executable, str(CLI), "--json", *map(str, args)],
             text=True,
             capture_output=True,
             check=False,
@@ -44,7 +44,7 @@ class CadRescueCliTests(unittest.TestCase):
                 f"CLI did not return a JSON envelope: {completed.stdout!r}; "
                 f"stderr={completed.stderr!r}; {exc}"
             )
-        self.assertEqual(envelope.get("schema_version"), 1)
+        self.assertEqual(envelope.get("schema_version"), 2)
         self.assertEqual(envelope.get("tool"), "cad-rescue")
         return completed, envelope
 
@@ -92,19 +92,19 @@ class CadRescueCliTests(unittest.TestCase):
         self.assertAlmostEqual(data["extents"]["max_x"], 1_000_000_034.0)
         self.assertAlmostEqual(data["extents"]["max_y"], 2_000_000_014.0)
 
-    def test_sample_drawing_from_ezdxf_inspects_and_previews(self) -> None:
+    def test_sample_drawing_inspects_and_previews(self) -> None:
         original_hash = hashlib.sha256(SAMPLE_DXF.read_bytes()).hexdigest()
         inspected, report = self.run_cli("inspect", "--input", str(SAMPLE_DXF))
-        output = self.root / "usa-preview.svg"
+        output = self.root / "case-foam-preview.svg"
         previewed, preview = self.run_cli(
             "preview", "--input", str(SAMPLE_DXF), "--output", str(output)
         )
 
         self.assertEqual(inspected.returncode, 0, inspected.stderr)
         self.assertEqual(report["status"], "ok")
-        self.assertEqual(report["data"]["entity_count"], 59)
-        self.assertEqual(report["data"]["units"]["status"], "not_declared")
-        self.assertEqual(set(report["data"]["layers"]), {"BORDERS"})
+        self.assertEqual(report["data"]["entity_count"], 25)
+        self.assertEqual(report["data"]["units"]["name"], "Millimeters")
+        self.assertEqual({name: layer["entities"] for name, layer in report["data"]["layers"].items()}, {"FOAM_EDGE": 8, "POCKETS": 8, "FINGER_HOLES": 5, "SCREWS": 4})
         self.assertEqual(previewed.returncode, 0, previewed.stderr)
         self.assertEqual(preview["status"], "ok")
         self.assertGreater(preview["data"]["paths_written"], 0)
@@ -159,7 +159,7 @@ class CadRescueCliTests(unittest.TestCase):
             "preview", "--input", str(self.source), "--output", str(preview)
         )
 
-        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
         self.assertEqual(envelope["status"], "needs_attention")
         self.assertGreater(envelope["data"]["source_extents"]["max_x"], 100_000)
         self.assertEqual(envelope["data"]["preview_extents"]["max_x"], 10)
@@ -205,7 +205,7 @@ class CadRescueCliTests(unittest.TestCase):
             encoding="utf-8",
         )
         blocked, blocked_report = self.run_cli("inspect", "--input", str(doctype))
-        self.assertEqual(blocked.returncode, 0, blocked.stderr)
+        self.assertEqual(blocked.returncode, 3, blocked.stderr)
         self.assertEqual(blocked_report["status"], "needs_attention")
         self.assertEqual(blocked_report["data"]["error_code"], "svg_external_declarations")
 
@@ -217,16 +217,16 @@ class CadRescueCliTests(unittest.TestCase):
         rendered, preview_report = self.run_cli(
             "preview", "--input", str(self.source), "--output", str(preview)
         )
-        self.assertEqual(inspected.returncode, 0, inspected.stderr)
+        self.assertEqual(inspected.returncode, 3, inspected.stderr)
         self.assertEqual(report["status"], "needs_attention")
         self.assertEqual(report["data"]["entity_count"], 0)
-        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        self.assertEqual(rendered.returncode, 3, rendered.stderr)
         self.assertEqual(preview_report["status"], "needs_attention")
         self.assertFalse(preview.exists())
 
         self.source.write_bytes(b"this is not a DXF drawing\n")
         malformed, malformed_report = self.run_cli("inspect", "--input", str(self.source))
-        self.assertEqual(malformed.returncode, 0, malformed.stderr)
+        self.assertEqual(malformed.returncode, 3, malformed.stderr)
         self.assertEqual(malformed_report["status"], "needs_attention")
         self.assertTrue(malformed_report["warnings"])
         self.assertNotIn("Traceback", malformed.stdout + malformed.stderr)
@@ -250,7 +250,7 @@ class CadRescueCliTests(unittest.TestCase):
 
     def test_invalid_cli_arguments_return_json_and_exit_two(self) -> None:
         completed = subprocess.run(
-            [sys.executable, str(CLI), "inspect"],
+            [sys.executable, str(CLI), "--json", "inspect"],
             text=True,
             capture_output=True,
             check=False,
@@ -273,11 +273,11 @@ class CadRescueCliTests(unittest.TestCase):
             "convert", "--input", str(dwg), "--output", str(output)
         )
 
-        self.assertEqual(inspected.returncode, 0, inspected.stderr)
+        self.assertEqual(inspected.returncode, 3, inspected.stderr)
         self.assertEqual(report["status"], "needs_attention")
         self.assertEqual(report["data"]["error_code"], "converter_runtime_required")
         self.assertIn("@mlightcad/libredwg-web@0.7.9", report["data"]["setup_command"])
-        self.assertEqual(converted.returncode, 0, converted.stderr)
+        self.assertEqual(converted.returncode, 3, converted.stderr)
         self.assertEqual(conversion["status"], "needs_attention")
         self.assertEqual(conversion["data"]["error_code"], "converter_runtime_required")
         self.assertFalse(output.exists())
@@ -297,12 +297,39 @@ class CadRescueCliTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(envelope["status"], "ok")
-        self.assertGreater(envelope["data"]["recovery_fixes"], 0)
+        self.assertIn("MISSING_ENDSEC_TAG", [item["code"] for item in envelope["data"]["repairs"]])
+        self.assertFalse(envelope["data"]["opened_before"])
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), source_hash)
         repaired = ezdxf.readfile(output)
         self.assertEqual(len(repaired.modelspace()), 4)
         self.assertEqual(len(repaired.audit().errors), 0)
         self.assertTrue(any(item["path"] == str(output) for item in envelope["artifacts"]))
+
+    def test_recover_puts_silently_misread_geometry_back(self) -> None:
+        """The damaged sample opens in ezdxf alone, with wrong shapes. The repair restores the original ones."""
+        fixed = self.root / "fixed.dxf"
+        completed, envelope = self.run_cli("recover", "--input", str(SAMPLE_DXF.with_name("case-foam-damaged.dxf")), "--output", str(fixed))
+        self.assertEqual(completed.returncode, 3, completed.stderr)
+        self.assertEqual(envelope["data"]["repaired"], 8)
+
+        def shapes(path: Path) -> list[tuple]:
+            found = []
+            for item in ezdxf.readfile(path).modelspace():
+                kind = item.dxftype()
+                if kind == "CIRCLE":
+                    points = (*item.dxf.center, item.dxf.radius)
+                elif kind == "ARC":
+                    points = (*item.dxf.center, item.dxf.radius, item.dxf.start_angle, item.dxf.end_angle)
+                elif kind == "LINE":
+                    points = (*item.dxf.start, *item.dxf.end)
+                else:
+                    points = tuple(value for point in item.get_points() for value in point)
+                found.append((kind, item.dxf.layer, tuple(round(value, 3) for value in points)))
+            return sorted(found, key=str)
+
+        repaired, original = shapes(fixed), shapes(SAMPLE_DXF)
+        self.assertEqual(len(repaired), 24)
+        self.assertEqual([shape for shape in repaired if shape not in original], [])
 
     def test_recover_does_not_create_an_unchanged_copy_or_overwrite_a_target(self) -> None:
         self.make_drawing()
@@ -310,7 +337,7 @@ class CadRescueCliTests(unittest.TestCase):
         unchanged, unchanged_report = self.run_cli(
             "recover", "--input", str(self.source), "--output", str(output)
         )
-        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertEqual(unchanged.returncode, 3, unchanged.stderr)
         self.assertEqual(unchanged_report["status"], "needs_attention")
         self.assertEqual(unchanged_report["data"]["error_code"], "nothing_to_recover")
         self.assertFalse(output.exists())
@@ -332,6 +359,7 @@ class CadRescueOptionalDwgTests(unittest.TestCase):
                 [
                     sys.executable,
                     str(CLI),
+                    "--json",
                     "preview",
                     "--input",
                     str(source),
