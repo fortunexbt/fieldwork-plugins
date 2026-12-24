@@ -105,7 +105,6 @@
             "source": "samples/fit-to-upload/clip.mp4"
           }
         ],
-        "needs": "ffmpeg",
         "steps": [
           {
             "name": "ladder-150000",

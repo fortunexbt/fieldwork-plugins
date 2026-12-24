@@ -65,7 +65,5 @@ Andrea Herstowski, Ben Hoepner and Jeremy Shellhorn, and
 [Red Hat Mono](https://github.com/RedHatOfficial/RedHatFont) by MCKL for Red Hat. The
 instruments in the case are original, drawn by `art/draw_case.py`.
 
-At run time the page loads [Pyodide](https://pyodide.org) (MPL-2.0) and, when Fit to Upload is
-run there, [`@ffmpeg/core` 0.12.10](https://github.com/ffmpegwasm/ffmpeg.wasm), a build of
-FFmpeg with libx264 under GPL-2.0-or-later, both from jsDelivr. Neither is copied into this
-repository.
+At run time the page loads [Pyodide](https://pyodide.org) (MPL-2.0) from jsDelivr. It is not
+copied into this repository.

@@ -126,6 +126,11 @@ export async function openBench(host, id) {
   }
 
   function ownFile() {
+    if (view.offline) {
+      current = { id, close() { closed = true; dispose?.(); }, take() { host.querySelector('.own').scrollIntoView({ block: 'center', behavior: 'smooth' }); } };
+      return h('section', { class: 'own', 'aria-label': 'Your own file' }, h('div', {}, h('h3', {}, 'Try it on your own file'), h('p', {}, view.offline.why)),
+        h('div', { class: 'own-controls' }, h('button', { type: 'button', class: 'button', onclick: (event) => copy(view.offline.command, event.currentTarget) }, 'Copy the command')), h('pre', { class: 'own-note' }, h('code', {}, view.offline.command)));
+    }
     const values = Object.fromEntries((view.fields ?? []).map((field) => [field.name, field.value ?? '']));
     const input = h('input', { type: 'file', multiple: true, accept: view.types || undefined, class: 'visually-hidden', id: 'own-file', onchange: () => take([...input.files]) }), note = h('p', { class: 'own-note', role: 'status' });
     const whole = view.folder && h('input', { type: 'file', webkitdirectory: true, class: 'visually-hidden', id: 'own-folder', onchange: () => take([...whole.files].filter((file) => file.webkitRelativePath.split('/').length < 3)) });
@@ -143,14 +148,13 @@ export async function openBench(host, id) {
     current = { id, close() { closed = true; dispose?.(); }, take };
     const drop = h('section', { class: 'own', 'aria-label': 'Your own file' }, h('div', {}, h('h3', {}, 'Try it on your own file'), h('p', {}, `${view.accepts} It is read in this page and never uploaded.`)),
       h('div', { class: 'own-controls' }, (view.fields ?? []).map((field) => h('label', {}, field.label, h('input', { ...field, value: field.value, oninput: (event) => { values[field.name] = event.currentTarget.value.trim(); } }))),
-        view.optional && h('button', { type: 'button', class: 'button', onclick: () => take([]) }, 'Look it up'), h('label', { class: 'button', for: 'own-file' }, 'Choose a file'), input, whole && [h('label', { class: 'button', for: 'own-folder' }, 'Choose a folder'), whole],
-        view.heavy && h('button', { type: 'button', class: 'button quiet', onclick: async () => go(item.demo.steps.filter((step) => step.name === 'ladder-400000').map((step) => ({ ...step, argv: [...step.argv, '--sample-seconds', '2'], folders: ['frames'] })), { 'clip.mp4': await saved.get('encode').file('clip.mp4') }) }, 'Run the sample here')), note);
+        view.optional && h('button', { type: 'button', class: 'button', onclick: () => take([]) }, 'Look it up'), h('label', { class: 'button', for: 'own-file' }, 'Choose a file'), input, whole && [h('label', { class: 'button', for: 'own-folder' }, 'Choose a folder'), whole]), note);
     return drop;
   }
 
   await mount();
   // The recording is on screen by now. Run the same commands here and take over from it.
-  if (!view.heavy && !ran.has(id) && !closed) {
+  if (!view.offline && !ran.has(id) && !closed) {
     const files = {};
     const [first] = saved.values();
     await Promise.all(item.demo.inputs.map(async (input) => { files[input.path] = await first.file(input.path); }));

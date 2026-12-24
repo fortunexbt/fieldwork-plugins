@@ -177,11 +177,10 @@ mark { padding: 0 3px; border-radius: 4px; background: #cfe8da; color: inherit; 
 /* Your own file */
 .own { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 32px; align-items: center; margin-top: 36px; padding: 22px 26px; border-radius: 16px; background: var(--foam); color: #10273c; }
 .own p { max-width: 64ch; margin-top: 4px; }
+.own pre { max-width: 100%; margin: 0; }
 .own-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .own label:not(.button) { display: grid; gap: 3px; font-size: 14px; font-weight: 600; }
 .own input:not([type="file"]) { min-height: 44px; width: 260px; max-width: 100%; padding: 0 12px; border: 0; border-radius: 9px; background: #fff; font-size: 16px; }
-.own input[type="number"] { width: 96px; }
-.own .button.quiet { color: #10273c; box-shadow: inset 0 0 0 1.5px #10273c; }
 .own-note { grid-column: 1 / -1; font-weight: 600; } .own-note:empty { display: none; }
 
 .papers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px clamp(32px, 5vw, 80px); margin-top: 42px; }

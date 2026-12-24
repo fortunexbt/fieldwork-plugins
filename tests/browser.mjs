@@ -66,15 +66,6 @@ expect(await page.waitForFunction(() => /^Your file/.test(document.querySelector
 expect(await settled(".verdict", "holds"), "and its answer holds");
 await shot("own-file");
 
-if (engine === "chromium" && size === "desktop") {
-  await page.evaluate(() => { location.hash = "fit-to-upload"; });
-  await page.getByRole("button", { name: "Run the sample here" }).click();
-  await page.waitForSelector(".state[data-busy]");
-  await page.waitForSelector(".state:not([data-busy])", { timeout: 300_000 }).catch(() => {});
-  expect(/^Run in this page/.test(await page.locator(".state").textContent()), `FFmpeg runs in the page: ${await page.locator(".state").textContent()}`);
-  expect(await settled(".verdict", "holds"), "and its answer holds");
-  await shot("ffmpeg");
-}
 expect(!errors.length, `no console errors${errors.length ? `: ${errors.slice(0, 5).join(" | ")}` : ""}`);
 await browser.close();
 server.close();

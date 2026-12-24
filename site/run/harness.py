@@ -1,17 +1,14 @@
 """Run an unmodified Fieldwork command-line tool inside Pyodide.
 
 Each tool is a single-file script, so it is compiled once and executed as __main__ with
-the arguments the page shows. Three things a browser withholds from Python are supplied
-here: hard links, sockets, and the FFmpeg programs. None of them changes what a tool
-decides, and the page says when the last one is in use.
+the arguments the page shows. Two things a browser withholds from Python are supplied
+here: hard links and sockets. Neither changes what a tool decides.
 """
 import contextlib
 import email.message
 import io
 import json
 import os
-import shutil
-import subprocess
 import sys
 import time
 import traceback
@@ -21,7 +18,6 @@ import urllib.request
 import js
 
 PROGRAM = {}
-REAL = {"which": shutil.which, "run": subprocess.run, "popen": subprocess.Popen, "opener": urllib.request.build_opener}
 
 
 def install(name, source):
@@ -96,43 +92,6 @@ class XhrOpener:
         return Response(int(xhr.status), headers, body)
 
 
-def media(command):
-    """Run ffmpeg or ffprobe, compiled to WebAssembly, on the same files."""
-    done = json.loads(js.runMedia(os.path.basename(str(command[0])), json.dumps([str(part) for part in command[1:]]), os.getcwd()))
-    return done["code"], done["out"], done["err"]
-
-
-def media_run(command, *args, **kwargs):
-    if os.path.basename(str(command[0])) not in {"ffmpeg", "ffprobe"}:
-        return REAL["run"](command, *args, **kwargs)
-    code, out, err = media(command)
-    return subprocess.CompletedProcess(command, code, out, err)
-
-
-class MediaProcess:
-    """Popen for one finished ffmpeg run: its messages are read afterwards."""
-
-    def __init__(self, command, **_):
-        self.args = command
-        self.returncode, _, text = media(command)
-        self.stderr = io.StringIO(text)
-        self.stdout = None
-
-    def poll(self):
-        return self.returncode
-
-    def wait(self, timeout=None):
-        return self.returncode
-
-    def terminate(self):
-        pass
-
-    kill = terminate
-
-
-def prepare(with_media=False):
+def prepare():
     os.link = link
     urllib.request.build_opener = lambda *handlers: XhrOpener()
-    shutil.which = (lambda name, *_, **__: "/media/" + name if name in {"ffmpeg", "ffprobe"} else REAL["which"](name)) if with_media else REAL["which"]
-    subprocess.run = media_run if with_media else REAL["run"]
-    subprocess.Popen = MediaProcess if with_media else REAL["popen"]

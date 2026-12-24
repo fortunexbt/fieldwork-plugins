@@ -49,7 +49,7 @@ const tools = client('run/worker.js'), checks = client('run/check-worker.js');
 
 export async function execute(id, steps, files, { folder, onText, own = false, extra = {} }) {
   const { demo } = plugin(id), runs = new Map();
-  await tools({ type: 'run', plugin: id, steps, files, folder, requires: demo.requires, needs: demo.needs, ...extra }, {
+  await tools({ type: 'run', plugin: id, steps, files, folder, requires: demo.requires, ...extra }, {
     onText, onStep: (step) => runs.set(step.name, new Run({ ...step, live: true, own })),
   });
   return runs;

@@ -10,8 +10,9 @@ the answer.
 
 [![The open case on the front page, with a sentence from Frame Lab being checked](docs/case.webp)](https://fieldwork-plugins.vercel.app)
 
-**[Try it on your own file](https://fieldwork-plugins.vercel.app).** The page runs the tools and
-the checkers in your browser and uploads nothing.
+**[Try it on your own file](https://fieldwork-plugins.vercel.app).** The page runs seven
+of the tools and all eight checkers in your browser and uploads nothing. Fit to Upload needs
+FFmpeg, so the page shows its recorded run and you run it on your own machine.
 
 ![Tablebeam's answer beside the checker's second opinion](docs/bench.webp)
 
@@ -103,8 +104,7 @@ node tests/browser.mjs chromium phone        # drives it; needs `npm install --n
 
 The answers you see first on the site were recorded with `scripts/record_demos.py`, and the page
 says so until its own run replaces them. In the browser the tools run unmodified in Pyodide with
-three stand-ins from `site/run/`: hard links on an in-memory disk, HTTP through the browser, and
-FFmpeg compiled to WebAssembly.
+two stand-ins from `site/run/`: hard links on an in-memory disk and HTTP through the browser.
 
 Vercel builds the site from `main`. The samples and their licences are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
