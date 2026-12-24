@@ -70,7 +70,8 @@ function runMedia(FS, program, args, folder) {
   core.setTimeout(-1);
   let code;
   try { code = program === 'ffprobe' ? core.ffprobe(...args) : core.exec(...args); } catch (error) { lines.stderr.push(String(error)); code = 1; }
-  code = core.ret ?? code;
+  // This build of ffprobe never sets its exit code, so its error messages decide.
+  code = program === 'ffprobe' ? Number(lines.stderr.length > 0) : core.ret ?? code;
   core.reset();
   for (const path of roots.flatMap((root) => walk(core.FS, root))) {
     if (before.get(path) === stamp(core.FS, path)) continue;

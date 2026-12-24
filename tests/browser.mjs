@@ -69,7 +69,9 @@ await shot("own-file");
 if (engine === "chromium" && size === "desktop") {
   await page.evaluate(() => { location.hash = "fit-to-upload"; });
   await page.getByRole("button", { name: "Run the sample here" }).click();
-  expect(await page.waitForFunction(() => /^Run in this page/.test(document.querySelector(".state").textContent), null, { timeout: 300_000 }).then(() => true, () => false), `FFmpeg runs in the page: ${await page.locator(".state").textContent()}`);
+  await page.waitForSelector(".state[data-busy]");
+  await page.waitForSelector(".state:not([data-busy])", { timeout: 300_000 }).catch(() => {});
+  expect(/^Run in this page/.test(await page.locator(".state").textContent()), `FFmpeg runs in the page: ${await page.locator(".state").textContent()}`);
   expect(await settled(".verdict", "holds"), "and its answer holds");
   await shot("ffmpeg");
 }

@@ -13,6 +13,8 @@ the answer.
 **[Try it on your own file](https://fieldwork-plugins.vercel.app).** The page runs the tools and
 the checkers in your browser and uploads nothing.
 
+![Tablebeam's answer beside the checker's second opinion](docs/bench.webp)
+
 ## Install
 
 ```sh

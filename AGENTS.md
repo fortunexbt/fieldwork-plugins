@@ -104,7 +104,7 @@ second program. Judge a change by whether a wrong answer is still caught.
   National Park for everything except commands, which use Red Hat Mono. The faces of the
   instruments show real recorded values.
 - `tests/browser.mjs` drives the built site at 1440 by 900 and 390 by 844 in Chromium and WebKit.
-  CI runs it and keeps the screenshots. Look at them.
+  CI runs it and keeps the screenshots. Look at them. `site/og.png` is the top of the desktop one.
 
 ## Samples
 
