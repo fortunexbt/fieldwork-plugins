@@ -129,7 +129,7 @@ export async function openBench(host, id) {
     if (view.offline) {
       current = { id, close() { closed = true; dispose?.(); }, take() { host.querySelector('.own').scrollIntoView({ block: 'center', behavior: 'smooth' }); } };
       return h('section', { class: 'own', 'aria-label': 'Your own file' }, h('div', {}, h('h3', {}, 'Try it on your own file'), h('p', {}, view.offline.why)),
-        h('div', { class: 'own-controls' }, h('button', { type: 'button', class: 'button', onclick: (event) => copy(view.offline.command, event.currentTarget) }, 'Copy the command')), h('pre', { class: 'own-note' }, h('code', {}, view.offline.command)));
+        h('div', { class: 'own-controls' }, h('button', { type: 'button', class: 'button', onclick: (event) => copy(view.offline.command, event.currentTarget) }, 'Copy the command')), h('pre', {}, h('code', {}, view.offline.command)));
     }
     const values = Object.fromEntries((view.fields ?? []).map((field) => [field.name, field.value ?? '']));
     const input = h('input', { type: 'file', multiple: true, accept: view.types || undefined, class: 'visually-hidden', id: 'own-file', onchange: () => take([...input.files]) }), note = h('p', { class: 'own-note', role: 'status' });
